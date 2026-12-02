@@ -1,7 +1,12 @@
-## Interface: 50001
-## Author: Haste
-## X-eMail: troeks@gmail.com
-## Notes: A faded black frame on the bottom of the screen, which hijacks the chatframes position and make them able to slide up and down!
+## Interface: 16001
+## Title: oPanel
+## Author: Haste, Bruners
+## X-eMail: bruners@gmail.com
+## Version: 2.0.0
+## Notes: A faded black frame on the bottom of the screen, which hijacks the chatframes position and makes them able to slide up and down!
+## SavedVariables: oPanelDB
 
+locales\enUS.lua
 core\bindings.lua
+core\config.lua
 core\panel.lua
