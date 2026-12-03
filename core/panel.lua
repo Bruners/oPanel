@@ -72,18 +72,32 @@ local hookedQuickButtonsUpdate = false
 local wasHideBlizzardArtBar = false
 local hookedBlizzardArtBar = false
 
-local hookedChromeRegions = {}
-local hookedScrollWidgets = {}
-local origEditBoxPoints = {}
-local hookedEditBoxes = {}
-local hookedArtRegions = {}
+local WEAK_KEYS = { __mode = "k" }
+local function newWeakKeyTable()
+	return setmetatable({}, WEAK_KEYS)
+end
+
+local wipeTable = wipe or function(t)
+	for k in pairs(t) do
+		t[k] = nil
+	end
+	return t
+end
+
+local hookedChromeRegions = newWeakKeyTable()
+local hookedScrollWidgets = newWeakKeyTable()
+local origEditBoxPoints = newWeakKeyTable()
+local hookedEditBoxes = newWeakKeyTable()
+local hookedArtRegions = newWeakKeyTable()
 
 local redirectingCombatLogEditBox = false
 local hookedCombatLogEditBox = false
 local sharedSlotSelected = nil
-local sharedSlotHidden = {}
-local hookedSharedSlotFrames = {}
+local sharedSlotHidden = newWeakKeyTable()
+local hookedSharedSlotFrames = newWeakKeyTable()
 local isUpdatingSharedSlot = false
+local oPanelLoaded = false
+local combatLogLoaded = false
 
 local applyViewport
 local applyEditBoxPosition
@@ -269,19 +283,24 @@ fade:SetPoint("LEFT", addon, "LEFT", 4, 0)
 fade:SetPoint("RIGHT", addon, "RIGHT", -4, 0)
 fade:SetPoint("BOTTOM", addon, "BOTTOM", 0, -25)
 fade:SetBlendMode("ADD")
-fade:SetGradient("VERTICAL", CreateColor(0.1, 0.1, 0.1, 0), CreateColor(0.25, 0.25, 0.35, 1))
+local gradMinColor = CreateColor(0.1, 0.1, 0.1, 0)
+local gradMaxColor = CreateColor(0.25, 0.25, 0.35, 1)
+fade:SetGradient("VERTICAL", gradMinColor, gradMaxColor)
 addon.fade = fade
 
+local chatFramesScratch = {}
+local chatFramesSeen = {}
+
 local function getChatFrames()
-	local frames = {}
-	local seen = {}
+	wipeTable(chatFramesScratch)
+	wipeTable(chatFramesSeen)
 
 	if type(CHAT_FRAMES) == "table" then
 		for _, frameName in ipairs(CHAT_FRAMES) do
 			local cf = _G[frameName]
-			if cf and not seen[cf] then
-				seen[cf] = true
-				frames[#frames + 1] = cf
+			if cf and not chatFramesSeen[cf] then
+				chatFramesSeen[cf] = true
+				chatFramesScratch[#chatFramesScratch + 1] = cf
 			end
 		end
 	end
@@ -289,13 +308,25 @@ local function getChatFrames()
 	local count = NUM_CHAT_WINDOWS or 10
 	for i = 1, count do
 		local cf = _G["ChatFrame" .. i]
-		if cf and not seen[cf] then
-			seen[cf] = true
-			frames[#frames + 1] = cf
+		if cf and not chatFramesSeen[cf] then
+			chatFramesSeen[cf] = true
+			chatFramesScratch[#chatFramesScratch + 1] = cf
 		end
 	end
 
-	return frames
+	return chatFramesScratch
+end
+
+local function onChromeShow(self)
+	if getDB().hideChatChrome then
+		self:Hide()
+	end
+end
+
+local function onChromeSetShown(self, shown)
+	if shown and getDB().hideChatChrome then
+		self:Hide()
+	end
 end
 
 local function ensureChromeHook(region)
@@ -305,18 +336,10 @@ local function ensureChromeHook(region)
 	hookedChromeRegions[region] = true
 
 	if region.Show then
-		hooksecurefunc(region, "Show", function(self)
-			if getDB().hideChatChrome then
-				self:Hide()
-			end
-		end)
+		hooksecurefunc(region, "Show", onChromeShow)
 	end
 	if region.SetShown then
-		hooksecurefunc(region, "SetShown", function(self, shown)
-			if shown and getDB().hideChatChrome then
-				self:Hide()
-			end
-		end)
+		hooksecurefunc(region, "SetShown", onChromeSetShown)
 	end
 end
 
@@ -350,6 +373,18 @@ local function applyChatChrome()
 	end
 end
 
+local function onScrollWidgetShow(self)
+	if getDB().hideChatScrollbars then
+		self:Hide()
+	end
+end
+
+local function onScrollWidgetSetShown(self, shown)
+	if shown and getDB().hideChatScrollbars then
+		self:Hide()
+	end
+end
+
 local function ensureScrollWidgetHook(widget)
 	if not widget or hookedScrollWidgets[widget] then
 		return
@@ -357,18 +392,10 @@ local function ensureScrollWidgetHook(widget)
 	hookedScrollWidgets[widget] = true
 
 	if widget.Show then
-		hooksecurefunc(widget, "Show", function(self)
-			if getDB().hideChatScrollbars then
-				self:Hide()
-			end
-		end)
+		hooksecurefunc(widget, "Show", onScrollWidgetShow)
 	end
 	if widget.SetShown then
-		hooksecurefunc(widget, "SetShown", function(self, shown)
-			if shown and getDB().hideChatScrollbars then
-				self:Hide()
-			end
-		end)
+		hooksecurefunc(widget, "SetShown", onScrollWidgetSetShown)
 	end
 end
 
@@ -518,6 +545,18 @@ applyCombatLogQuickButtons = function()
 	end
 end
 
+local function onSharedSlotFrameShow(self)
+	if not isUpdatingSharedSlot and isSharedSlotActive() and self ~= sharedSlotSelected then
+		self:Hide()
+	end
+end
+
+local function onSharedSlotFrameSetShown(self, shown)
+	if shown and not isUpdatingSharedSlot and isSharedSlotActive() and self ~= sharedSlotSelected then
+		self:Hide()
+	end
+end
+
 local function ensureSharedSlotShowHook(cf)
 	if not cf or hookedSharedSlotFrames[cf] then
 		return
@@ -525,32 +564,27 @@ local function ensureSharedSlotShowHook(cf)
 	hookedSharedSlotFrames[cf] = true
 
 	if cf.Show then
-		hooksecurefunc(cf, "Show", function(self)
-			if not isUpdatingSharedSlot and isSharedSlotActive() and self ~= sharedSlotSelected then
-				self:Hide()
-			end
-		end)
+		hooksecurefunc(cf, "Show", onSharedSlotFrameShow)
 	end
 	if cf.SetShown then
-		hooksecurefunc(cf, "SetShown", function(self, shown)
-			if shown and not isUpdatingSharedSlot and isSharedSlotActive() and self ~= sharedSlotSelected then
-				self:Hide()
-			end
-		end)
+		hooksecurefunc(cf, "SetShown", onSharedSlotFrameSetShown)
+	end
+end
+
+local function restoreSharedSlotFrame(cf)
+	if cf and sharedSlotHidden[cf] then
+		sharedSlotHidden[cf] = nil
+		if not cf.isDocked then
+			cf:Show()
+		end
 	end
 end
 
 local function applySharedSlotState()
 	if not isSharedSlotActive() then
 		sharedSlotSelected = nil
-		for _, cf in ipairs({ ChatFrame2, ChatFrame4 }) do
-			if cf and sharedSlotHidden[cf] then
-				sharedSlotHidden[cf] = nil
-				if not cf.isDocked then
-					cf:Show()
-				end
-			end
-		end
+		restoreSharedSlotFrame(ChatFrame2)
+		restoreSharedSlotFrame(ChatFrame4)
 		return
 	end
 
@@ -961,17 +995,17 @@ local isAligningDockTabs = false
 local origDockScrollPoints = nil
 local origDockScrollHeight = nil
 
-local styledTabs = {}
-local origTabFonts = {}
-local origTabTextWidths = {}
-local origTabJustifyH = {}
-local origTabJustifyV = {}
-local origTabTextPoints = {}
-local hookedTabTextures = {}
-local hookedTabs = {}
-local tabCustomBgs = {}
-local tabCustomBgMasks = {}
-local tabBgMaskAttached = {}
+local styledTabs = newWeakKeyTable()
+local origTabFonts = newWeakKeyTable()
+local origTabTextWidths = newWeakKeyTable()
+local origTabJustifyH = newWeakKeyTable()
+local origTabJustifyV = newWeakKeyTable()
+local origTabTextPoints = newWeakKeyTable()
+local hookedTabTextures = newWeakKeyTable()
+local hookedTabs = newWeakKeyTable()
+local tabCustomBgs = newWeakKeyTable()
+local tabCustomBgMasks = newWeakKeyTable()
+local tabBgMaskAttached = newWeakKeyTable()
 
 local HIDEABLE_TAB_TEX_KEYS = {
 	"Left", "Middle", "Right",
@@ -1002,17 +1036,20 @@ local function getTabForFrame(cf)
 	return _G[name .. "Tab"]
 end
 
+local chatTabsScratch = {}
+local chatTabsSeen = {}
+
 local function getAllChatTabs()
-	local tabs = {}
-	local seen = {}
+	wipeTable(chatTabsScratch)
+	wipeTable(chatTabsSeen)
 	for _, cf in ipairs(getChatFrames()) do
 		local tab = getTabForFrame(cf)
-		if tab and not seen[tab] then
-			seen[tab] = true
-			tabs[#tabs + 1] = tab
+		if tab and not chatTabsSeen[tab] then
+			chatTabsSeen[tab] = true
+			chatTabsScratch[#chatTabsScratch + 1] = tab
 		end
 	end
-	return tabs
+	return chatTabsScratch
 end
 
 local function isTabSelected(tab)
@@ -1129,25 +1166,28 @@ local function updateTabFS(tab, inc, flags, r, g, b)
 	end
 end
 
+local tabTexturesScratch = {}
+local tabTexturesSeen = {}
+
 local function getTabTextures(tab, keys)
-	local textures = {}
-	local seen = {}
+	wipeTable(tabTexturesScratch)
+	wipeTable(tabTexturesSeen)
 	local tabName = tab.GetName and tab:GetName()
 	for _, key in ipairs(keys) do
 		local tex = tab[key]
-		if tex and not seen[tex] then
-			seen[tex] = true
-			textures[#textures + 1] = tex
+		if tex and not tabTexturesSeen[tex] then
+			tabTexturesSeen[tex] = true
+			tabTexturesScratch[#tabTexturesScratch + 1] = tex
 		end
 		if tabName then
 			local globalTex = _G[tabName .. key]
-			if globalTex and not seen[globalTex] then
-				seen[globalTex] = true
-				textures[#textures + 1] = globalTex
+			if globalTex and not tabTexturesSeen[globalTex] then
+				tabTexturesSeen[globalTex] = true
+				tabTexturesScratch[#tabTexturesScratch + 1] = globalTex
 			end
 		end
 	end
-	return textures
+	return tabTexturesScratch
 end
 
 local function applyTabTextColor(tab)
@@ -1180,6 +1220,24 @@ local function onTabLeave(self)
 	applyTabTextColor(self)
 end
 
+local function onTabTexShow(self)
+	if isFaneEnabled() then
+		self:Hide()
+		if self.SetAlpha then
+			self:SetAlpha(0)
+		end
+	end
+end
+
+local function onTabTexSetShown(self, shown)
+	if shown and isFaneEnabled() then
+		self:Hide()
+		if self.SetAlpha then
+			self:SetAlpha(0)
+		end
+	end
+end
+
 local function ensureTabTexHideHook(tex)
 	if not tex or hookedTabTextures[tex] then
 		return
@@ -1187,24 +1245,10 @@ local function ensureTabTexHideHook(tex)
 	hookedTabTextures[tex] = true
 
 	if tex.Show then
-		hooksecurefunc(tex, "Show", function(self)
-			if isFaneEnabled() then
-				self:Hide()
-				if self.SetAlpha then
-					self:SetAlpha(0)
-				end
-			end
-		end)
+		hooksecurefunc(tex, "Show", onTabTexShow)
 	end
 	if tex.SetShown then
-		hooksecurefunc(tex, "SetShown", function(self, shown)
-			if shown and isFaneEnabled() then
-				self:Hide()
-				if self.SetAlpha then
-					self:SetAlpha(0)
-				end
-			end
-		end)
+		hooksecurefunc(tex, "SetShown", onTabTexSetShown)
 	end
 end
 
@@ -1220,6 +1264,15 @@ local function keepTabVisible(tab)
 	settingTabAlpha = false
 end
 
+local function onTabSetAlpha(self, alpha)
+	if not isFaneEnabled() or settingTabAlpha then
+		return
+	end
+	if alpha ~= 1 then
+		keepTabVisible(self)
+	end
+end
+
 local function ensureTabHooks(tab)
 	if not tab or hookedTabs[tab] then
 		return
@@ -1230,14 +1283,7 @@ local function ensureTabHooks(tab)
 	tab:HookScript("OnLeave", onTabLeave)
 
 	if tab.SetAlpha then
-		hooksecurefunc(tab, "SetAlpha", function(self, alpha)
-			if not isFaneEnabled() or settingTabAlpha then
-				return
-			end
-			if alpha ~= 1 then
-				keepTabVisible(self)
-			end
-		end)
+		hooksecurefunc(tab, "SetAlpha", onTabSetAlpha)
 	end
 end
 
@@ -1564,16 +1610,6 @@ local function installTabHooks()
 		end)
 	end
 
-	if type(FCF_Tab_OnClick) == "function" then
-		hooksecurefunc("FCF_Tab_OnClick", function()
-			if isFaneEnabled() then
-				for _, t in ipairs(getAllChatTabs()) do
-					applyTabTextColor(t)
-				end
-			end
-		end)
-	end
-
 	if type(FCF_StartAlertFlash) == "function" then
 		hooksecurefunc("FCF_StartAlertFlash", function(frame)
 			if isFaneEnabled() and frame then
@@ -1621,17 +1657,6 @@ local function installTabHooks()
 			end
 		end)
 	end
-
-	local combatLogLoader = CreateFrame("Frame")
-	combatLogLoader:RegisterEvent("ADDON_LOADED")
-	combatLogLoader:SetScript("OnEvent", function(self, _, loadedName)
-		if loadedName == "Blizzard_CombatLog" then
-			self:UnregisterEvent("ADDON_LOADED")
-			if isFaneEnabled() and CombatLogQuickButtonFrame_Custom then
-				CombatLogQuickButtonFrame_Custom:SetAlpha(0.4)
-			end
-		end
-	end)
 end
 
 local function resizeChatTabs(applyLayoutAfter)
@@ -1688,6 +1713,28 @@ function ns.ApplyTabStyle()
 	end
 end
 
+local function onArtRegionShow(self)
+	if getDB().hideBlizzardArtBar then
+		if self.SetAlpha then
+			self:SetAlpha(0)
+		end
+		if not InCombatLockdown() then
+			self:Hide()
+		end
+	end
+end
+
+local function onArtRegionSetShown(self, shown)
+	if shown and getDB().hideBlizzardArtBar then
+		if self.SetAlpha then
+			self:SetAlpha(0)
+		end
+		if not InCombatLockdown() then
+			self:Hide()
+		end
+	end
+end
+
 local function ensureArtRegionHook(region)
 	if not region or hookedArtRegions[region] then
 		return
@@ -1695,28 +1742,10 @@ local function ensureArtRegionHook(region)
 	hookedArtRegions[region] = true
 
 	if region.Show then
-		hooksecurefunc(region, "Show", function(self)
-			if getDB().hideBlizzardArtBar then
-				if self.SetAlpha then
-					self:SetAlpha(0)
-				end
-				if not InCombatLockdown() then
-					self:Hide()
-				end
-			end
-		end)
+		hooksecurefunc(region, "Show", onArtRegionShow)
 	end
 	if region.SetShown then
-		hooksecurefunc(region, "SetShown", function(self, shown)
-			if shown and getDB().hideBlizzardArtBar then
-				if self.SetAlpha then
-					self:SetAlpha(0)
-				end
-				if not InCombatLockdown() then
-					self:Hide()
-				end
-			end
-		end)
+		hooksecurefunc(region, "SetShown", onArtRegionSetShown)
 	end
 end
 
@@ -1923,11 +1952,9 @@ local function applyPanelStyle()
 		fade:SetAlpha(1)
 		fade:SetVertexColor(1, 1, 1, 1)
 		fade:SetBlendMode("ADD")
-		fade:SetGradient(
-			"VERTICAL",
-			CreateColor(botR, botG, botB, getStyleVal("panelGradientBottomAlpha") or 0),
-			CreateColor(topR, topG, topB, getStyleVal("panelGradientTopAlpha") or 1)
-		)
+		gradMinColor:SetRGBA(botR, botG, botB, getStyleVal("panelGradientBottomAlpha") or 0)
+		gradMaxColor:SetRGBA(topR, topG, topB, getStyleVal("panelGradientTopAlpha") or 1)
+		fade:SetGradient("VERTICAL", gradMinColor, gradMaxColor)
 		fade:Show()
 	else
 		fade:Hide()
@@ -2057,6 +2084,11 @@ local function installHooks()
 				sharedSlotSelected = (tab == ChatFrame2Tab) and ChatFrame2 or ChatFrame4
 				applySharedSlotState()
 			end
+			if isFaneEnabled() then
+				for _, t in ipairs(getAllChatTabs()) do
+					applyTabTextColor(t)
+				end
+			end
 		end)
 	end
 
@@ -2086,19 +2118,6 @@ local function installHooks()
 			end)
 		end
 	end
-
-	if not (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_CombatLog")) then
-		local combatLogLoader = CreateFrame("Frame")
-		combatLogLoader:RegisterEvent("ADDON_LOADED")
-		combatLogLoader:SetScript("OnEvent", function(self, _, loadedName)
-			if loadedName == "Blizzard_CombatLog" then
-				self:UnregisterEvent("ADDON_LOADED")
-				ensureCombatLogQuickButtonsHook()
-				applyChatPositions()
-				applyCombatLogQuickButtons()
-			end
-		end)
-	end
 end
 
 addon:RegisterEvent("ADDON_LOADED")
@@ -2113,16 +2132,31 @@ addon:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 addon:SetScript("OnEvent", function(self, event, arg1)
 	if event == "ADDON_LOADED" then
-		if arg1 ~= addonName then
-			return
+		if arg1 == addonName then
+			oPanelLoaded = true
+			ns.InitDB()
+			ns.RegisterSettings()
+			isExpanded = ns.db.startExpanded
+			self:SetHeight(targetHeightForState(isExpanded))
+			applyPanelStyle()
+			syncSecureAttributes()
+			if C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("Blizzard_CombatLog") then
+				combatLogLoaded = true
+			end
+		elseif arg1 == "Blizzard_CombatLog" then
+			combatLogLoaded = true
+			if oPanelLoaded then
+				ensureCombatLogQuickButtonsHook()
+				applyChatPositions()
+				applyCombatLogQuickButtons()
+				if isFaneEnabled() and CombatLogQuickButtonFrame_Custom then
+					CombatLogQuickButtonFrame_Custom:SetAlpha(0.4)
+				end
+			end
 		end
-		self:UnregisterEvent("ADDON_LOADED")
-		ns.InitDB()
-		ns.RegisterSettings()
-		isExpanded = ns.db.startExpanded
-		self:SetHeight(targetHeightForState(isExpanded))
-		applyPanelStyle()
-		syncSecureAttributes()
+		if oPanelLoaded and combatLogLoaded then
+			self:UnregisterEvent("ADDON_LOADED")
+		end
 	elseif event == "PLAYER_LOGIN" then
 		uiVisible = UIParent:IsShown()
 		installHooks()

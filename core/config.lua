@@ -489,9 +489,16 @@ local TEXTURE_COLOR_PAIR = {
 	tabBgTexture = "tabBgColor",
 }
 
+local hexParseCache = {}
+local hexParseCacheCount = 0
+
 local function parseHexString(hex)
 	if type(hex) ~= "string" then
 		return nil
+	end
+	local cached = hexParseCache[hex]
+	if cached then
+		return cached[1], cached[2], cached[3], cached[4]
 	end
 	local clean = hex:gsub("^|c", ""):gsub("^#", "")
 	if #clean == 6 and clean:match("^%x+$") then
@@ -503,7 +510,18 @@ local function parseHexString(hex)
 	local r = tonumber(clean:sub(3, 4), 16) / 255
 	local g = tonumber(clean:sub(5, 6), 16) / 255
 	local b = tonumber(clean:sub(7, 8), 16) / 255
-	return r, g, b, clean:lower()
+	local normalized = clean:lower()
+	if hexParseCacheCount >= 64 then
+		if wipe then
+			wipe(hexParseCache)
+		else
+			hexParseCache = {}
+		end
+		hexParseCacheCount = 0
+	end
+	hexParseCache[hex] = { r, g, b, normalized }
+	hexParseCacheCount = hexParseCacheCount + 1
+	return r, g, b, normalized
 end
 
 local function isPureBlackHex(hex)

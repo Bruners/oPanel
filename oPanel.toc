@@ -3,6 +3,7 @@
 ## Author: Haste, Bruners
 ## X-eMail: bruners@gmail.com
 ## Version: 2.0.0
+## IconTexture: Interface\AddOns\oPanel\media\icon
 ## Notes: A faded black frame on the bottom of the screen, which hijacks the chatframes position and makes them able to slide up and down!
 ## SavedVariables: oPanelDB
 
