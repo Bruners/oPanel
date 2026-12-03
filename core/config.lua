@@ -42,6 +42,10 @@ local DEFAULTS = {
 	combatLogAnchor = "left",
 	undockCombatLog = false,
 	chatFrame4Anchor = "left",
+	damageMeterProvider = "auto",
+	damageMeterAnchor = "none",
+	hideDamageMeterBackground = true,
+	damageMeterHeaderColor = "ffa335ee",
 	startExpanded = true,
 	editBoxOnTop = true,
 	hideBlizzardArtBar = true,
@@ -254,7 +258,9 @@ local OPTION_SCHEMA = {
 		label = "OPT_CHATFRAME4_ANCHOR",
 		tooltip = "OPT_CHATFRAME4_ANCHOR_TOOLTIP",
 	},
+}
 
+local STYLING_SCHEMA = {
 	{ kind = "header", label = "SEC_PANEL_STYLE" },
 	{
 		key = "panelBgTexture",
@@ -472,10 +478,51 @@ local OPTION_SCHEMA = {
 	},
 }
 
+local DAMAGE_METER_PROVIDER_OPTIONS = {
+	{ value = "auto", label = "DM_PROVIDER_AUTO" },
+	{ value = "blizzard", label = "DM_PROVIDER_BLIZZARD" },
+	{ value = "details", label = "DM_PROVIDER_DETAILS" },
+	{ value = "skada", label = "DM_PROVIDER_SKADA" },
+	{ value = "recount", label = "DM_PROVIDER_RECOUNT" },
+}
+
+local DAMAGE_METER_SCHEMA = {
+	{
+		key = "damageMeterProvider",
+		kind = "dropdown",
+		options = DAMAGE_METER_PROVIDER_OPTIONS,
+		label = "OPT_DAMAGE_METER_PROVIDER",
+		tooltip = "OPT_DAMAGE_METER_PROVIDER_TOOLTIP",
+	},
+	{
+		key = "damageMeterAnchor",
+		kind = "dropdown",
+		options = ANCHOR_OPTIONS,
+		label = "OPT_DAMAGE_METER_ANCHOR",
+		tooltip = "OPT_DAMAGE_METER_ANCHOR_TOOLTIP",
+	},
+	{
+		key = "hideDamageMeterBackground",
+		kind = "checkbox",
+		label = "OPT_HIDE_DAMAGE_METER_BG",
+		tooltip = "OPT_HIDE_DAMAGE_METER_BG_TOOLTIP",
+	},
+	{
+		key = "damageMeterHeaderColor",
+		kind = "color",
+		label = "OPT_DAMAGE_METER_HEADER_COLOR",
+		tooltip = "OPT_DAMAGE_METER_HEADER_COLOR_TOOLTIP",
+	},
+}
+
+local ALL_SCHEMAS = { OPTION_SCHEMA, STYLING_SCHEMA, DAMAGE_METER_SCHEMA }
+
 local KEY_APPLY_TARGET = {}
-for _, entry in ipairs(OPTION_SCHEMA) do
-	if entry.key and entry.apply then
-		KEY_APPLY_TARGET[entry.key] = entry.apply
+for _, schema in ipairs(ALL_SCHEMAS) do
+	for _, entry in ipairs(schema) do
+		if entry.key and entry.apply then
+			KEY_APPLY_TARGET[entry.key] = entry.apply
+		end
 	end
 end
 
@@ -730,31 +777,33 @@ function ns.InitDB()
 		oPanelDB.anchorSecondaryChats = nil
 	end
 
-	for _, entry in ipairs(OPTION_SCHEMA) do
-		if entry.key then
-			local key = entry.key
-			local defaultVal = DEFAULTS[key]
-			local currentVal = oPanelDB[key]
+	for _, schema in ipairs(ALL_SCHEMAS) do
+		for _, entry in ipairs(schema) do
+			if entry.key then
+				local key = entry.key
+				local defaultVal = DEFAULTS[key]
+				local currentVal = oPanelDB[key]
 
-			if entry.kind == "slider" then
-				if not isFiniteNumber(currentVal) then
-					oPanelDB[key] = defaultVal
-				else
-					oPanelDB[key] = clamp(currentVal, entry.min, entry.max)
-				end
-			elseif entry.kind == "dropdown" then
-				if not isValidOption(entry.options, currentVal) then
-					oPanelDB[key] = defaultVal
-				end
-			elseif entry.kind == "media" then
-				if type(currentVal) ~= "string" or currentVal == "" then
-					oPanelDB[key] = defaultVal
-				end
-			elseif entry.kind == "color" then
-				oPanelDB[key] = normalizeHexColor(currentVal, defaultVal)
-			elseif entry.kind == "checkbox" then
-				if type(currentVal) ~= "boolean" then
-					oPanelDB[key] = defaultVal
+				if entry.kind == "slider" then
+					if not isFiniteNumber(currentVal) then
+						oPanelDB[key] = defaultVal
+					else
+						oPanelDB[key] = clamp(currentVal, entry.min, entry.max)
+					end
+				elseif entry.kind == "dropdown" then
+					if not isValidOption(entry.options, currentVal) then
+						oPanelDB[key] = defaultVal
+					end
+				elseif entry.kind == "media" then
+					if type(currentVal) ~= "string" or currentVal == "" then
+						oPanelDB[key] = defaultVal
+					end
+				elseif entry.kind == "color" then
+					oPanelDB[key] = normalizeHexColor(currentVal, defaultVal)
+				elseif entry.kind == "checkbox" then
+					if type(currentVal) ~= "boolean" then
+						oPanelDB[key] = defaultVal
+					end
 				end
 			end
 		end
@@ -822,134 +871,206 @@ function ns.RegisterSettings()
 		end
 	end
 
-	for _, entry in ipairs(OPTION_SCHEMA) do
-		if entry.kind == "header" then
-			if layout and layout.AddInitializer and CreateSettingsListSectionHeaderInitializer then
-				layout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L[entry.label]))
-			end
-		else
-			local key = entry.key
-			local variable = "OPANEL_" .. key
-			local defaultVal = DEFAULTS[key]
-			local label = L[entry.label]
-			local tooltip = L[entry.tooltip]
-			local onSettingChanged = makeOnSettingChanged(key, entry.apply)
-
-			if entry.kind == "slider" and Settings.CreateSlider and Settings.CreateSliderOptions then
-				local setting = Settings.RegisterAddOnSetting(
-					category,
-					variable,
-					key,
-					oPanelDB,
-					Settings.VarType.Number,
-					label,
-					defaultVal
-				)
-				if setting then
-					local options = Settings.CreateSliderOptions(entry.min, entry.max, entry.step)
-					if MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label and options.SetLabelFormatter then
-						options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, entry.formatter)
-					end
-					Settings.CreateSlider(category, setting, options, tooltip)
-					if setting.SetValueChangedCallback then
-						setting:SetValueChangedCallback(onSettingChanged)
-					end
+	local function registerSchemaEntries(targetCategory, targetLayout, schema)
+		for _, entry in ipairs(schema) do
+			if entry.kind == "header" then
+				if targetLayout and targetLayout.AddInitializer and CreateSettingsListSectionHeaderInitializer then
+					targetLayout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L[entry.label]))
 				end
-			elseif entry.kind == "dropdown" and Settings.CreateDropdown and Settings.CreateControlTextContainer then
-				local setting = Settings.RegisterAddOnSetting(
-					category,
-					variable,
-					key,
-					oPanelDB,
-					Settings.VarType.String,
-					label,
-					defaultVal
-				)
-				if setting then
-					local onEnter = entry.preview and function(optionData)
-						if optionData and optionData.value ~= nil then
-							ns.SetStylePreview(key, optionData.value)
+			else
+				local key = entry.key
+				local variable = "OPANEL_" .. key
+				local defaultVal = DEFAULTS[key]
+				local label = L[entry.label]
+				local tooltip = L[entry.tooltip]
+				local onSettingChanged = makeOnSettingChanged(key, entry.apply)
+
+				if entry.kind == "slider" and Settings.CreateSlider and Settings.CreateSliderOptions then
+					local setting = Settings.RegisterAddOnSetting(
+						targetCategory,
+						variable,
+						key,
+						oPanelDB,
+						Settings.VarType.Number,
+						label,
+						defaultVal
+					)
+					if setting then
+						local options = Settings.CreateSliderOptions(entry.min, entry.max, entry.step)
+						if MinimalSliderWithSteppersMixin and MinimalSliderWithSteppersMixin.Label and options.SetLabelFormatter then
+							options:SetLabelFormatter(MinimalSliderWithSteppersMixin.Label.Right, entry.formatter)
 						end
-					end or nil
-					local function getOptions()
-						local container = Settings.CreateControlTextContainer()
-						for _, opt in ipairs(entry.options) do
-							local item = container:Add(opt.value, L[opt.label])
-							if onEnter and item then
-								item.onEnter = onEnter
+						Settings.CreateSlider(targetCategory, setting, options, tooltip)
+						if setting.SetValueChangedCallback then
+							setting:SetValueChangedCallback(onSettingChanged)
+						end
+					end
+				elseif entry.kind == "dropdown" and Settings.CreateDropdown and Settings.CreateControlTextContainer then
+					local setting = Settings.RegisterAddOnSetting(
+						targetCategory,
+						variable,
+						key,
+						oPanelDB,
+						Settings.VarType.String,
+						label,
+						defaultVal
+					)
+					if setting then
+						local onEnter = entry.preview and function(optionData)
+							if optionData and optionData.value ~= nil then
+								ns.SetStylePreview(key, optionData.value)
+							end
+						end or nil
+						local function getOptions()
+							local container = Settings.CreateControlTextContainer()
+							for _, opt in ipairs(entry.options) do
+								local item = container:Add(opt.value, L[opt.label])
+								if onEnter and item then
+									item.onEnter = onEnter
+								end
+							end
+							return container:GetData()
+						end
+						local initializer = Settings.CreateDropdown(targetCategory, setting, getOptions, tooltip)
+						if entry.preview and initializer then
+							initializer.OnHide = function()
+								ns.ClearStylePreview(key)
 							end
 						end
-						return container:GetData()
-					end
-					local initializer = Settings.CreateDropdown(category, setting, getOptions, tooltip)
-					if entry.preview and initializer then
-						initializer.OnHide = function()
-							ns.ClearStylePreview(key)
+						if setting.SetValueChangedCallback then
+							setting:SetValueChangedCallback(onSettingChanged)
 						end
 					end
-					if setting.SetValueChangedCallback then
-						setting:SetValueChangedCallback(onSettingChanged)
-					end
-				end
-			elseif entry.kind == "media" and Settings.CreateDropdown and Settings.CreateControlTextContainer then
-				local setting = Settings.RegisterAddOnSetting(
-					category,
-					variable,
-					key,
-					oPanelDB,
-					Settings.VarType.String,
-					label,
-					defaultVal
-				)
-				if setting then
-					local function getOptions()
-						return buildMediaOptions(entry.builtins, entry.lsmTypes, key)
-					end
-					local initializer = Settings.CreateDropdown(category, setting, getOptions, tooltip)
-					if initializer then
-						initializer.OnHide = function()
-							ns.ClearStylePreview(key)
+				elseif entry.kind == "media" and Settings.CreateDropdown and Settings.CreateControlTextContainer then
+					local setting = Settings.RegisterAddOnSetting(
+						targetCategory,
+						variable,
+						key,
+						oPanelDB,
+						Settings.VarType.String,
+						label,
+						defaultVal
+					)
+					if setting then
+						local function getOptions()
+							return buildMediaOptions(entry.builtins, entry.lsmTypes, key)
+						end
+						local initializer = Settings.CreateDropdown(targetCategory, setting, getOptions, tooltip)
+						if initializer then
+							initializer.OnHide = function()
+								ns.ClearStylePreview(key)
+							end
+						end
+						if setting.SetValueChangedCallback then
+							setting:SetValueChangedCallback(onSettingChanged)
 						end
 					end
-					if setting.SetValueChangedCallback then
-						setting:SetValueChangedCallback(onSettingChanged)
+				elseif entry.kind == "color" and Settings.CreateColorSwatch then
+					local setting = Settings.RegisterAddOnSetting(
+						targetCategory,
+						variable,
+						key,
+						oPanelDB,
+						Settings.VarType.String,
+						label,
+						defaultVal
+					)
+					if setting then
+						Settings.CreateColorSwatch(targetCategory, setting, tooltip)
+						if setting.SetValueChangedCallback then
+							setting:SetValueChangedCallback(onSettingChanged)
+						end
 					end
-				end
-			elseif entry.kind == "color" and Settings.CreateColorSwatch then
-				local setting = Settings.RegisterAddOnSetting(
-					category,
-					variable,
-					key,
-					oPanelDB,
-					Settings.VarType.String,
-					label,
-					defaultVal
-				)
-				if setting then
-					Settings.CreateColorSwatch(category, setting, tooltip)
-					if setting.SetValueChangedCallback then
-						setting:SetValueChangedCallback(onSettingChanged)
-					end
-				end
-			elseif entry.kind == "checkbox" and Settings.CreateCheckbox then
-				local setting = Settings.RegisterAddOnSetting(
-					category,
-					variable,
-					key,
-					oPanelDB,
-					Settings.VarType.Boolean,
-					label,
-					defaultVal
-				)
-				if setting then
-					Settings.CreateCheckbox(category, setting, tooltip)
-					if setting.SetValueChangedCallback then
-						setting:SetValueChangedCallback(onSettingChanged)
+				elseif entry.kind == "checkbox" and Settings.CreateCheckbox then
+					local setting = Settings.RegisterAddOnSetting(
+						targetCategory,
+						variable,
+						key,
+						oPanelDB,
+						Settings.VarType.Boolean,
+						label,
+						defaultVal
+					)
+					if setting then
+						Settings.CreateCheckbox(targetCategory, setting, tooltip)
+						if setting.SetValueChangedCallback then
+							setting:SetValueChangedCallback(onSettingChanged)
+						end
 					end
 				end
 			end
 		end
 	end
+
+	registerSchemaEntries(category, layout, OPTION_SCHEMA)
+
+	local styleCategory, styleLayout = category, layout
+	if Settings.RegisterVerticalLayoutSubcategory then
+		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_STYLING)
+		if subCat then
+			styleCategory = subCat
+			styleLayout = subLayout
+			ns.stylingCategory = subCat
+		end
+	end
+	registerSchemaEntries(styleCategory, styleLayout, STYLING_SCHEMA)
+
+	local dmCategory, dmLayout = category, layout
+	if Settings.RegisterVerticalLayoutSubcategory then
+		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_DAMAGE_METER)
+		if subCat then
+			dmCategory = subCat
+			dmLayout = subLayout
+			ns.damageMeterCategory = subCat
+		end
+	end
+
+	if dmLayout and dmLayout.AddInitializer and CreateSettingsListSectionHeaderInitializer then
+		dmLayout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L.SEC_DAMAGE_METER))
+	end
+
+	if Settings.RegisterProxySetting and Settings.CreateCheckbox then
+		local function getDamageMeterEnabled()
+			if C_CVar and C_CVar.GetCVarBool then
+				return C_CVar.GetCVarBool("damageMeterEnabled") == true
+			end
+			if GetCVarBool then
+				return GetCVarBool("damageMeterEnabled") == true
+			end
+			return false
+		end
+
+		local function setDamageMeterEnabled(value)
+			if InCombatLockdown() then
+				print(L.COMBAT_DEFERRED)
+				return
+			end
+			local cvarVal = value and "1" or "0"
+			if C_CVar and C_CVar.SetCVar then
+				C_CVar.SetCVar("damageMeterEnabled", cvarVal)
+			elseif SetCVar then
+				SetCVar("damageMeterEnabled", cvarVal)
+			end
+			if ns.ApplySettings then
+				ns.ApplySettings()
+			end
+		end
+
+		local dmEnableSetting = Settings.RegisterProxySetting(
+			dmCategory,
+			"OPANEL_BLIZZARD_DAMAGE_METER_ENABLED",
+			Settings.VarType.Boolean,
+			L.OPT_DAMAGE_METER_ENABLE,
+			false,
+			getDamageMeterEnabled,
+			setDamageMeterEnabled
+		)
+		if dmEnableSetting then
+			Settings.CreateCheckbox(dmCategory, dmEnableSetting, L.OPT_DAMAGE_METER_ENABLE_TOOLTIP)
+		end
+	end
+
+	registerSchemaEntries(dmCategory, dmLayout, DAMAGE_METER_SCHEMA)
 
 	Settings.RegisterAddOnCategory(category)
 

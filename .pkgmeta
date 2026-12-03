@@ -1,0 +1,13 @@
+package-as: oPanel
+enable-nolib-creation: no
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - images
+  - README.md
+  - CHANGELOG.md
+  - .gitignore
+  - .github

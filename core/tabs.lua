@@ -1,0 +1,883 @@
+--[[-------------------------------------------------------------------------
+  Copyright (c) 2006-2007, Trond A Ekseth.
+  Copyright (c) 2026, Lasse Brun
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+
+      * Redistributions of source code must retain the above copyright
+        notice, this list of conditions and the following disclaimer.
+      * Redistributions in binary form must reproduce the above
+        copyright notice, this list of conditions and the following
+        disclaimer in the documentation and/or other materials provided
+        with the distribution.
+      * Neither the name of oPanel nor the names of its contributors
+        may be used to endorse or promote products derived from this
+        software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+---------------------------------------------------------------------------]]
+-- Fane chat tab styling (adapted from https://github.com/haste/Fane)
+local _, ns = ...
+local DM = ns.DM
+
+local max = math.max
+local floor = math.floor
+local abs = math.abs
+
+local WEAK_KEYS = { __mode = "k" }
+local function newWeakKeyTable()
+	return setmetatable({}, WEAK_KEYS)
+end
+
+local wipeTable = wipe or function(t)
+	for k in pairs(t) do
+		t[k] = nil
+	end
+	return t
+end
+
+local function getDB()
+	return ns.db or ns.DEFAULTS
+end
+
+local function getStyleVal(key)
+	if ns.GetStyleValue then
+		return ns.GetStyleValue(key)
+	end
+	return getDB()[key]
+end
+
+local Tabs = {}
+ns.Tabs = Tabs
+
+local tabHooksInstalled = false
+local wasFaneEnabled = false
+local settingTabAlpha = false
+local isUpdatingDockTabs = false
+local isAligningDockTabs = false
+local origDockScrollPoints = nil
+local origDockScrollHeight = nil
+
+local styledTabs = newWeakKeyTable()
+local origTabFonts = newWeakKeyTable()
+local origTabTextWidths = newWeakKeyTable()
+local origTabJustifyH = newWeakKeyTable()
+local origTabJustifyV = newWeakKeyTable()
+local origTabTextPoints = newWeakKeyTable()
+local hookedTabTextures = newWeakKeyTable()
+local hookedTabs = newWeakKeyTable()
+local tabCustomBgs = newWeakKeyTable()
+local tabCustomBgMasks = newWeakKeyTable()
+local tabBgMaskAttached = newWeakKeyTable()
+
+local HIDEABLE_TAB_TEX_KEYS = {
+	"Left", "Middle", "Right",
+	"ActiveLeft", "ActiveMiddle", "ActiveRight",
+	"leftTexture", "middleTexture", "rightTexture",
+	"leftSelectedTexture", "middleSelectedTexture", "rightSelectedTexture",
+}
+
+local RESTORE_TAB_BG_KEYS = {
+	"Left", "Middle", "Right",
+	"leftTexture", "middleTexture", "rightTexture",
+}
+
+local HIGHLIGHT_TAB_TEX_KEYS = {
+	"HighlightLeft", "HighlightMiddle", "HighlightRight",
+	"leftHighlightTexture", "middleHighlightTexture", "rightHighlightTexture",
+}
+
+local function isFaneEnabled()
+	return getDB().enableFaneTabs == true
+end
+Tabs.IsFaneEnabled = isFaneEnabled
+
+local function getTabForFrame(cf)
+	local name = cf and cf.GetName and cf:GetName()
+	if not name then
+		return nil
+	end
+	return _G[name .. "Tab"]
+end
+
+local chatTabsScratch = {}
+local chatTabsSeen = {}
+
+local function getAllChatTabs()
+	wipeTable(chatTabsScratch)
+	wipeTable(chatTabsSeen)
+	local bridge = ns.TabBridge
+	local frames = bridge and bridge.getChatFrames and bridge.getChatFrames()
+	if not frames then
+		return chatTabsScratch
+	end
+	for _, cf in ipairs(frames) do
+		local tab = getTabForFrame(cf)
+		if tab and not chatTabsSeen[tab] then
+			chatTabsSeen[tab] = true
+			chatTabsScratch[#chatTabsScratch + 1] = tab
+		end
+	end
+	return chatTabsScratch
+end
+Tabs.GetAllChatTabs = getAllChatTabs
+
+local function isTabSelected(tab)
+	local bridge = ns.TabBridge
+	local dmTab = DM and DM.GetTab()
+	if dmTab and tab == dmTab then
+		if bridge and bridge.isDamageMeterSelected then
+			return bridge.isDamageMeterSelected()
+		end
+		return false
+	end
+
+	local id = tab.GetID and tab:GetID()
+	local cf = id and _G["ChatFrame" .. id]
+	if not cf then
+		return false
+	end
+	if cf.isDocked and bridge and bridge.isLeftDamageMeterActive and bridge.isLeftDamageMeterActive() then
+		return false
+	end
+	if bridge and bridge.isFrameInSharedSlot and bridge.getSlotSelected then
+		local shared, slot = bridge.isFrameInSharedSlot(cf)
+		if shared and slot then
+			return cf == bridge.getSlotSelected(slot)
+		end
+	end
+	if SELECTED_CHAT_FRAME then
+		return cf == SELECTED_CHAT_FRAME
+	end
+	return (GENERAL_CHAT_DOCK and FCFDock_GetSelectedWindow and cf == FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)) or false
+end
+
+local function isTabAlerting(tab)
+	local dmTab = DM and DM.GetTab()
+	if dmTab and tab == dmTab then
+		return false
+	end
+	if ChatFrameUtil and ChatFrameUtil.IsTabAlerting and ChatFrameUtil.IsTabAlerting(tab) then
+		return true
+	end
+	local flash = _G["ChatFrame" .. tab:GetID() .. "TabFlash"]
+	if flash and flash:IsShown() then
+		return true
+	end
+	if tab.glow and tab.glow:IsShown() then
+		return true
+	end
+	return false
+end
+
+local function getTabFontString(tab)
+	return (tab.GetFontString and tab:GetFontString()) or tab.Text
+end
+
+local function applyTabTextLayout(tab, fstring)
+	if not origTabTextWidths[tab] and fstring.GetWidth then
+		origTabTextWidths[tab] = fstring:GetWidth()
+	end
+	if not origTabJustifyH[tab] and fstring.GetJustifyH then
+		origTabJustifyH[tab] = fstring:GetJustifyH()
+	end
+	if not origTabJustifyV[tab] and fstring.GetJustifyV then
+		origTabJustifyV[tab] = fstring:GetJustifyV()
+	end
+	if not origTabTextPoints[tab] and fstring.GetNumPoints and fstring.GetPoint then
+		local pts = {}
+		local numPoints = fstring:GetNumPoints() or 0
+		for i = 1, numPoints do
+			pts[i] = { fstring:GetPoint(i) }
+		end
+		origTabTextPoints[tab] = pts
+	end
+
+	local hasConvIcon = tab.conversationIcon and tab.conversationIcon:IsShown()
+	if fstring.SetWidth then
+		local tabWidth = tab.GetWidth and tab:GetWidth()
+		if tabWidth and tabWidth > 0 then
+			fstring:SetWidth(max(1, tabWidth - (hasConvIcon and 22 or 4)))
+		else
+			fstring:SetWidth(0)
+		end
+	end
+
+	if fstring.ClearAllPoints and fstring.SetPoint then
+		fstring:ClearAllPoints()
+		fstring:SetPoint("TOPLEFT", tab, "TOPLEFT", hasConvIcon and 20 or 2, -6)
+		fstring:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -2, 2)
+	end
+	if fstring.SetJustifyH then
+		fstring:SetJustifyH(hasConvIcon and "LEFT" or "CENTER")
+	end
+	if fstring.SetJustifyV then
+		fstring:SetJustifyV("MIDDLE")
+	end
+	if fstring.SetWordWrap then
+		fstring:SetWordWrap(false)
+	end
+end
+
+local function updateTabFS(tab, inc, flags, r, g, b, skipLayout)
+	local fstring = getTabFontString(tab)
+	if not fstring then
+		return
+	end
+
+	if not origTabFonts[tab] then
+		local curFont, curSize, curFlags = fstring:GetFont()
+		if curFont and curSize then
+			origTabFonts[tab] = { curFont, curSize, curFlags }
+		end
+	end
+
+	local inherit = GameFontNormalSmall
+	local fallbackFont, fallbackSize
+	if inherit and inherit.GetFont then
+		fallbackFont, fallbackSize = inherit:GetFont()
+	end
+
+	local tabFont = getStyleVal("tabFont")
+	local font = (type(tabFont) == "string" and tabFont ~= "" and tabFont ~= "default") and tabFont or fallbackFont
+	local size = getStyleVal("tabFontSize") or fallbackSize or 10
+	if font then
+		local applied = fstring:SetFont(font, inc and (size + 1) or size, flags or "")
+		if applied == false and fallbackFont and font ~= fallbackFont then
+			fstring:SetFont(fallbackFont, inc and (size + 1) or size, flags or "")
+		end
+	end
+
+	if not skipLayout then
+		applyTabTextLayout(tab, fstring)
+	end
+
+	if r then
+		fstring:SetTextColor(r, g, b)
+	end
+end
+
+local tabTexturesScratch = {}
+local tabTexturesSeen = {}
+
+local function getTabTextures(tab, keys)
+	wipeTable(tabTexturesScratch)
+	wipeTable(tabTexturesSeen)
+	local tabName = tab.GetName and tab:GetName()
+	for _, key in ipairs(keys) do
+		local tex = tab[key]
+		if tex and not tabTexturesSeen[tex] then
+			tabTexturesSeen[tex] = true
+			tabTexturesScratch[#tabTexturesScratch + 1] = tex
+		end
+		if tabName then
+			local globalTex = _G[tabName .. key]
+			if globalTex and not tabTexturesSeen[globalTex] then
+				tabTexturesSeen[globalTex] = true
+				tabTexturesScratch[#tabTexturesScratch + 1] = globalTex
+			end
+		end
+	end
+	return tabTexturesScratch
+end
+
+local function applyTabTextColor(tab, skipLayout)
+	local alert = isTabAlerting(tab)
+	local r, g, b
+	if isTabSelected(tab) then
+		r, g, b = ns.ParseHexRGB(getStyleVal("tabActiveColor"), ns.DEFAULTS.tabActiveColor)
+		updateTabFS(tab, alert, nil, r, g, b, skipLayout)
+	elseif alert then
+		r, g, b = ns.ParseHexRGB(getStyleVal("tabAlertColor"), ns.DEFAULTS.tabAlertColor)
+		updateTabFS(tab, true, nil, r, g, b, skipLayout)
+	else
+		r, g, b = ns.ParseHexRGB(getStyleVal("tabInactiveColor"), ns.DEFAULTS.tabInactiveColor)
+		updateTabFS(tab, false, nil, r, g, b, skipLayout)
+	end
+end
+Tabs.ApplyTabTextColor = applyTabTextColor
+
+local function onTabEnter(self)
+	if not isFaneEnabled() then
+		return
+	end
+	local r, g, b = ns.ParseHexRGB(getStyleVal("tabHoverColor"), ns.DEFAULTS.tabHoverColor)
+	updateTabFS(self, isTabAlerting(self), "OUTLINE", r, g, b, true)
+end
+
+local function onTabLeave(self)
+	if not isFaneEnabled() then
+		return
+	end
+	applyTabTextColor(self, true)
+end
+
+local function onTabTexShow(self)
+	if isFaneEnabled() then
+		self:Hide()
+		if self.SetAlpha then
+			self:SetAlpha(0)
+		end
+	end
+end
+
+local function onTabTexSetShown(self, shown)
+	if shown and isFaneEnabled() then
+		self:Hide()
+		if self.SetAlpha then
+			self:SetAlpha(0)
+		end
+	end
+end
+
+local function ensureTabTexHideHook(tex)
+	if not tex or hookedTabTextures[tex] then
+		return
+	end
+	hookedTabTextures[tex] = true
+
+	if tex.Show then
+		hooksecurefunc(tex, "Show", onTabTexShow)
+	end
+	if tex.SetShown then
+		hooksecurefunc(tex, "SetShown", onTabTexSetShown)
+	end
+end
+
+local function keepTabVisible(tab)
+	if not tab then
+		return
+	end
+	if UIFrameFadeRemoveFrame then
+		UIFrameFadeRemoveFrame(tab)
+	end
+	settingTabAlpha = true
+	tab:SetAlpha(1)
+	settingTabAlpha = false
+end
+
+local function onTabSetAlpha(self, alpha)
+	if not isFaneEnabled() or settingTabAlpha then
+		return
+	end
+	if alpha ~= 1 then
+		keepTabVisible(self)
+	end
+end
+
+local function ensureTabHooks(tab)
+	if not tab or hookedTabs[tab] then
+		return
+	end
+	hookedTabs[tab] = true
+
+	tab:HookScript("OnEnter", onTabEnter)
+	tab:HookScript("OnLeave", onTabLeave)
+
+	if tab.SetAlpha then
+		hooksecurefunc(tab, "SetAlpha", onTabSetAlpha)
+	end
+end
+
+local function applyTabBackgroundMask(tab, tabBg, shape, effectiveW, effectiveH)
+	if (shape == "rounded_top" or shape == "rounded") and tab.CreateMaskTexture and tabBg.AddMaskTexture then
+		local mask = tabCustomBgMasks[tab]
+		if not mask then
+			mask = tab:CreateMaskTexture()
+			mask:SetAtlas("UI-HUD-ActionBar-IconFrame-Mask", false)
+			if mask.SetTextureSliceMargins and mask.SetTextureSliceMode and Enum and Enum.UITextureSliceMode then
+				mask:SetTextureSliceMargins(8, 8, 8, 8)
+				mask:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched)
+			end
+			tabCustomBgMasks[tab] = mask
+		end
+
+		-- Compensate proportionally for UI-HUD-ActionBar-IconFrame-Mask's outer transparent padding.
+		local w = effectiveW or 60
+		local h = effectiveH or 20
+		local padX = max(3, floor(w * 0.12 + 0.5))
+		local padY = max(2, floor(h * 0.14 + 0.5))
+
+		mask:ClearAllPoints()
+		mask:SetPoint("TOPLEFT", tabBg, "TOPLEFT", -padX, padY)
+		if shape == "rounded_top" then
+			local bottomExtend = padY + max(8, floor(h * 0.5))
+			mask:SetPoint("BOTTOMRIGHT", tabBg, "BOTTOMRIGHT", padX, -bottomExtend)
+		else
+			mask:SetPoint("BOTTOMRIGHT", tabBg, "BOTTOMRIGHT", padX, -padY)
+		end
+
+		if not tabBgMaskAttached[tab] then
+			tabBg:AddMaskTexture(mask)
+			tabBgMaskAttached[tab] = true
+		end
+	elseif tabBgMaskAttached[tab] and tabCustomBgMasks[tab] and tabBg.RemoveMaskTexture then
+		tabBg:RemoveMaskTexture(tabCustomBgMasks[tab])
+		tabBgMaskAttached[tab] = false
+	end
+end
+
+local function applyTabBackground(tab)
+	local bgTex = getStyleVal("tabBgTexture")
+	if isFaneEnabled() and type(bgTex) == "string" and bgTex ~= "" and bgTex ~= "none" then
+		local tabBg = tabCustomBgs[tab]
+		if not tabBg then
+			tabBg = tab:CreateTexture(nil, "BACKGROUND", nil, -1)
+			tabCustomBgs[tab] = tabBg
+		end
+		local widthOffset = getStyleVal("tabBgWidth") or 0
+		local half = widthOffset / 2
+		tabBg:ClearAllPoints()
+		tabBg:SetPoint("TOPLEFT", tab, "TOPLEFT", 2 - half, -6)
+		tabBg:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -2 + half, 2)
+
+		local r, g, b = ns.ParseHexRGB(getStyleVal("tabBgColor"), ns.DEFAULTS.tabBgColor)
+		if ns.IsSolidTexture and ns.IsSolidTexture(bgTex) then
+			tabBg:SetColorTexture(1, 1, 1, 1)
+		else
+			tabBg:SetTexture(bgTex)
+			tabBg:SetTexCoord(0, 1, 0, 1)
+		end
+		tabBg:SetAlpha(1)
+		tabBg:SetVertexColor(r, g, b, getStyleVal("tabBgAlpha") or 0.5)
+		local effectiveW = max(16, (tab:GetWidth() or 60) - 4 + widthOffset)
+		local effectiveH = max(12, (tab:GetHeight() or 28) - 8)
+		applyTabBackgroundMask(tab, tabBg, getStyleVal("tabBgShape") or "square", effectiveW, effectiveH)
+		tabBg:Show()
+	elseif tabCustomBgs[tab] then
+		tabCustomBgs[tab]:Hide()
+	end
+end
+
+local function faneifyTab(tab)
+	if not tab then
+		return
+	end
+
+	styledTabs[tab] = true
+	ensureTabHooks(tab)
+
+	for _, tex in ipairs(getTabTextures(tab, HIDEABLE_TAB_TEX_KEYS)) do
+		ensureTabTexHideHook(tex)
+		if tex.Hide then
+			tex:Hide()
+		end
+		if tex.SetAlpha then
+			tex:SetAlpha(0)
+		end
+	end
+
+	for _, tex in ipairs(getTabTextures(tab, HIGHLIGHT_TAB_TEX_KEYS)) do
+		if tex.SetAlpha then
+			tex:SetAlpha(0)
+		end
+	end
+
+	keepTabVisible(tab)
+	if tab:GetID() == 2 and CombatLogQuickButtonFrame_Custom then
+		CombatLogQuickButtonFrame_Custom:SetAlpha(0.4)
+	end
+
+	applyTabBackground(tab)
+	applyTabTextColor(tab)
+end
+
+local function onDamageMeterTabClick()
+	local bridge = ns.TabBridge
+	if bridge and bridge.onDamageMeterTabClick then
+		bridge.onDamageMeterTabClick()
+	end
+end
+
+local function onDamageMeterTabEnter(self)
+	if isFaneEnabled() then
+		onTabEnter(self)
+	elseif self.Text then
+		self.Text:SetTextColor(1, 1, 1)
+	end
+end
+
+local function onDamageMeterTabLeave(self)
+	if isFaneEnabled() then
+		onTabLeave(self)
+	else
+		Tabs.StyleDamageMeterTab()
+	end
+end
+
+local function hideDamageMeterCustomBg(tab)
+	if tabCustomBgs[tab] then
+		tabCustomBgs[tab]:Hide()
+	end
+end
+
+function Tabs.EnsureDamageMeterTab()
+	return DM and DM.EnsureTab(onDamageMeterTabClick, onDamageMeterTabEnter, onDamageMeterTabLeave)
+end
+
+function Tabs.PositionLeftDamageMeterTab()
+	if DM then
+		DM.PositionLeftTab(getTabForFrame)
+	end
+end
+
+function Tabs.StyleDamageMeterTab()
+	if DM then
+		DM.StyleTab(isFaneEnabled, isTabSelected, applyTabTextColor, applyTabTextLayout, applyTabBackground, hideDamageMeterCustomBg)
+	end
+end
+
+function Tabs.RefreshSlotTabsAppearance(frames, active)
+	local dmWindow = DM and DM.GetWindow()
+	for i = 1, #frames do
+		local f = frames[i]
+		if f == dmWindow then
+			Tabs.StyleDamageMeterTab()
+		else
+			local t = getTabForFrame(f)
+			if t then
+				if isFaneEnabled() then
+					applyTabBackground(t)
+					applyTabTextColor(t)
+				elseif FCFTab_UpdateColors then
+					FCFTab_UpdateColors(t, f == active)
+				end
+			end
+		end
+	end
+end
+
+local function restoreTab(tab)
+	if tabCustomBgs[tab] then
+		tabCustomBgs[tab]:Hide()
+	end
+
+	for _, tex in ipairs(getTabTextures(tab, HIDEABLE_TAB_TEX_KEYS)) do
+		if tex.SetAlpha then
+			tex:SetAlpha(1)
+		end
+	end
+
+	for _, tex in ipairs(getTabTextures(tab, RESTORE_TAB_BG_KEYS)) do
+		if tex.Show then
+			tex:Show()
+		end
+	end
+
+	for _, tex in ipairs(getTabTextures(tab, HIGHLIGHT_TAB_TEX_KEYS)) do
+		if tex.SetAlpha then
+			tex:SetAlpha(1)
+		end
+	end
+
+	local fstring = getTabFontString(tab)
+	local savedFont = origTabFonts[tab]
+	if fstring and savedFont then
+		fstring:SetFont(savedFont[1], savedFont[2], savedFont[3])
+	end
+	local savedPoints = origTabTextPoints[tab]
+	if fstring and savedPoints and fstring.ClearAllPoints and fstring.SetPoint then
+		fstring:ClearAllPoints()
+		for _, pt in ipairs(savedPoints) do
+			fstring:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
+		end
+	end
+	if fstring and fstring.SetWidth then
+		local savedWidth = origTabTextWidths[tab] or tab.textWidth
+		if savedWidth and savedWidth > 0 then
+			fstring:SetWidth(savedWidth)
+		end
+	end
+	if fstring and origTabJustifyH[tab] and fstring.SetJustifyH then
+		fstring:SetJustifyH(origTabJustifyH[tab])
+	end
+	if fstring and origTabJustifyV[tab] and fstring.SetJustifyV then
+		fstring:SetJustifyV(origTabJustifyV[tab])
+	end
+
+	if FCFTab_UpdateColors then
+		FCFTab_UpdateColors(tab, isTabSelected(tab))
+	end
+
+	local cf = _G["ChatFrame" .. tab:GetID()]
+	if cf and FCFTab_UpdateAlpha then
+		FCFTab_UpdateAlpha(cf)
+	end
+end
+
+local function shiftFrameAnchorsY(frame, deltaY)
+	if not frame or not deltaY or abs(deltaY) <= 0.25 or not frame.GetNumPoints or not frame.GetPoint then
+		return
+	end
+	local pts = {}
+	local numPoints = frame:GetNumPoints() or 0
+	for i = 1, numPoints do
+		pts[i] = { frame:GetPoint(i) }
+	end
+	if #pts == 0 then
+		return
+	end
+	frame:ClearAllPoints()
+	for _, pt in ipairs(pts) do
+		frame:SetPoint(pt[1], pt[2], pt[3], pt[4] or 0, (pt[5] or 0) + deltaY)
+	end
+end
+
+local function alignDockedTabsBody(primaryTab, primaryBottom, primaryHeight, primaryScale)
+	local scrollFrame = GENERAL_CHAT_DOCK.scrollFrame
+	if scrollFrame then
+		if not origDockScrollPoints and scrollFrame.GetNumPoints and scrollFrame.GetPoint then
+			local pts = {}
+			local numPoints = scrollFrame:GetNumPoints() or 0
+			for i = 1, numPoints do
+				pts[i] = { scrollFrame:GetPoint(i) }
+			end
+			origDockScrollPoints = pts
+			origDockScrollHeight = scrollFrame.GetHeight and scrollFrame:GetHeight()
+		end
+
+		if scrollFrame.GetHeight and scrollFrame.SetHeight and abs((scrollFrame:GetHeight() or 0) - primaryHeight) > 0.25 then
+			scrollFrame:SetHeight(primaryHeight)
+		end
+		if scrollFrame.child and scrollFrame.child.GetHeight and scrollFrame.child.SetHeight and abs((scrollFrame.child:GetHeight() or 0) - primaryHeight) > 0.25 then
+			scrollFrame.child:SetHeight(primaryHeight)
+		end
+
+		local sfBottom = scrollFrame.GetBottom and scrollFrame:GetBottom()
+		local sfScale = (scrollFrame.GetEffectiveScale and scrollFrame:GetEffectiveScale()) or primaryScale
+		if sfBottom and sfScale and sfScale > 0 then
+			local deltaY = (primaryBottom * primaryScale - sfBottom * sfScale) / sfScale
+			if abs(deltaY) > 0.25 then
+				shiftFrameAnchorsY(scrollFrame, deltaY)
+			end
+		end
+		if scrollFrame.UpdateScrollChildRect then
+			scrollFrame:UpdateScrollChildRect()
+		end
+	end
+
+	local dockedFrames = (FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)) or GENERAL_CHAT_DOCK.DOCKED_CHAT_FRAMES or {}
+	for _, cf in ipairs(dockedFrames) do
+		local t = getTabForFrame(cf)
+		if t and t ~= primaryTab and t.IsShown and t:IsShown() then
+			if t.GetHeight and t.SetHeight and abs((t:GetHeight() or 0) - primaryHeight) > 0.25 then
+				t:SetHeight(primaryHeight)
+			end
+			local tBottom = t.GetBottom and t:GetBottom()
+			local tScale = (t.GetEffectiveScale and t:GetEffectiveScale()) or primaryScale
+			if tBottom and tScale and tScale > 0 then
+				local deltaY = (primaryBottom * primaryScale - tBottom * tScale) / tScale
+				if abs(deltaY) > 0.25 then
+					shiftFrameAnchorsY(t, deltaY)
+				end
+			end
+		end
+	end
+end
+
+local function alignDockedTabs()
+	if not isFaneEnabled() or not GENERAL_CHAT_DOCK or InCombatLockdown() or isAligningDockTabs then
+		return
+	end
+
+	local primaryTab = (GENERAL_CHAT_DOCK.primary and getTabForFrame(GENERAL_CHAT_DOCK.primary)) or ChatFrame1Tab
+	local primaryBottom = primaryTab and primaryTab.GetBottom and primaryTab:GetBottom()
+	local primaryHeight = primaryTab and primaryTab.GetHeight and primaryTab:GetHeight()
+	local primaryScale = (primaryTab and primaryTab.GetEffectiveScale and primaryTab:GetEffectiveScale()) or 1
+	if not primaryBottom or not primaryHeight or primaryHeight <= 0 then
+		return
+	end
+
+	isAligningDockTabs = true
+	local ok, err = pcall(alignDockedTabsBody, primaryTab, primaryBottom, primaryHeight, primaryScale)
+	isAligningDockTabs = false
+	if not ok then
+		error(err)
+	end
+end
+
+local function restoreDockedTabs()
+	if not GENERAL_CHAT_DOCK or not GENERAL_CHAT_DOCK.scrollFrame or InCombatLockdown() then
+		return
+	end
+	local scrollFrame = GENERAL_CHAT_DOCK.scrollFrame
+	if origDockScrollHeight and scrollFrame.SetHeight then
+		scrollFrame:SetHeight(origDockScrollHeight)
+		if scrollFrame.child and scrollFrame.child.SetHeight then
+			scrollFrame.child:SetHeight(origDockScrollHeight)
+		end
+	end
+	if origDockScrollPoints and scrollFrame.ClearAllPoints and scrollFrame.SetPoint then
+		scrollFrame:ClearAllPoints()
+		for _, pt in ipairs(origDockScrollPoints) do
+			scrollFrame:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
+		end
+	end
+	if scrollFrame.UpdateScrollChildRect then
+		scrollFrame:UpdateScrollChildRect()
+	end
+	origDockScrollPoints = nil
+	origDockScrollHeight = nil
+end
+
+local function installTabHooks()
+	if tabHooksInstalled then
+		return
+	end
+	tabHooksInstalled = true
+
+	if type(FCFTab_UpdateColors) == "function" then
+		hooksecurefunc("FCFTab_UpdateColors", function(tab)
+			if isFaneEnabled() and tab then
+				faneifyTab(tab)
+			end
+		end)
+	end
+
+	if type(FCFDock_UpdateTabs) == "function" then
+		hooksecurefunc("FCFDock_UpdateTabs", function()
+			if isFaneEnabled() then
+				alignDockedTabs()
+				for _, t in ipairs(getAllChatTabs()) do
+					local fs = getTabFontString(t)
+					if fs then
+						applyTabTextLayout(t, fs)
+					end
+					applyTabBackground(t)
+				end
+			end
+			if DM and DM.GetManagedSlot() == "left" then
+				Tabs.PositionLeftDamageMeterTab()
+				Tabs.StyleDamageMeterTab()
+			end
+		end)
+	end
+
+	if type(FCF_StartAlertFlash) == "function" then
+		hooksecurefunc("FCF_StartAlertFlash", function(frame)
+			if isFaneEnabled() and frame then
+				local tab = getTabForFrame(frame)
+				if tab then
+					faneifyTab(tab)
+					local r, g, b = ns.ParseHexRGB(getStyleVal("tabAlertColor"), ns.DEFAULTS.tabAlertColor)
+					updateTabFS(tab, true, nil, r, g, b)
+				end
+			end
+		end)
+	end
+
+	if type(FCF_StopAlertFlash) == "function" then
+		hooksecurefunc("FCF_StopAlertFlash", function(frame)
+			if isFaneEnabled() and frame then
+				local tab = getTabForFrame(frame)
+				if tab then
+					faneifyTab(tab)
+				end
+			end
+		end)
+	end
+
+	if type(FCFTab_UpdateAlpha) == "function" then
+		hooksecurefunc("FCFTab_UpdateAlpha", function(chatFrame)
+			if isFaneEnabled() and chatFrame then
+				keepTabVisible(getTabForFrame(chatFrame))
+			end
+		end)
+	end
+
+	if type(FCF_FadeInChatFrame) == "function" then
+		hooksecurefunc("FCF_FadeInChatFrame", function(chatFrame)
+			if isFaneEnabled() and chatFrame then
+				keepTabVisible(getTabForFrame(chatFrame))
+			end
+		end)
+	end
+
+	if type(FCF_FadeOutChatFrame) == "function" then
+		hooksecurefunc("FCF_FadeOutChatFrame", function(chatFrame)
+			if isFaneEnabled() and chatFrame then
+				keepTabVisible(getTabForFrame(chatFrame))
+			end
+		end)
+	end
+end
+
+local function resizeChatTabs(applyLayoutAfter)
+	local inCombat = InCombatLockdown()
+	if GENERAL_CHAT_DOCK and FCFDock_UpdateTabs and not isUpdatingDockTabs and not inCombat then
+		isUpdatingDockTabs = true
+		FCFDock_UpdateTabs(GENERAL_CHAT_DOCK, true)
+		isUpdatingDockTabs = false
+	end
+
+	if applyLayoutAfter then
+		alignDockedTabs()
+	end
+
+	for _, tab in ipairs(getAllChatTabs()) do
+		local cf = _G["ChatFrame" .. tab:GetID()]
+		if PanelTemplates_TabResize and (not cf or not cf.isDocked or inCombat) then
+			if not (cf and type(FCF_HasSecretName) == "function" and FCF_HasSecretName(cf)) then
+				PanelTemplates_TabResize(tab, tab.sizePadding or 0)
+			end
+		end
+		if applyLayoutAfter then
+			local fs = getTabFontString(tab)
+			if fs then
+				applyTabTextLayout(tab, fs)
+			end
+			applyTabBackground(tab)
+		end
+	end
+
+	Tabs.StyleDamageMeterTab()
+	if not inCombat and DM then
+		local dmSlot = DM.GetManagedSlot()
+		local bridge = ns.TabBridge
+		if dmSlot == "left" then
+			Tabs.PositionLeftDamageMeterTab()
+		elseif (dmSlot == "center" or dmSlot == "right") and bridge and bridge.positionSlotTabs then
+			bridge.positionSlotTabs(dmSlot)
+		end
+	end
+end
+
+function ns.ApplyTabStyle()
+	if isFaneEnabled() then
+		wasFaneEnabled = true
+		installTabHooks()
+		for _, tab in ipairs(getAllChatTabs()) do
+			faneifyTab(tab)
+		end
+		if CombatLogQuickButtonFrame_Custom then
+			CombatLogQuickButtonFrame_Custom:SetAlpha(0.4)
+		end
+		resizeChatTabs(true)
+	elseif wasFaneEnabled then
+		wasFaneEnabled = false
+		for tab in pairs(styledTabs) do
+			restoreTab(tab)
+			styledTabs[tab] = nil
+		end
+		if CombatLogQuickButtonFrame_Custom then
+			CombatLogQuickButtonFrame_Custom:SetAlpha(1)
+		end
+		restoreDockedTabs()
+		resizeChatTabs(false)
+	else
+		Tabs.StyleDamageMeterTab()
+	end
+end
