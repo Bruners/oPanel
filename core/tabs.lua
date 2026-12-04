@@ -618,22 +618,39 @@ local function restoreTab(tab)
 	end
 end
 
+local shiftPtsScratch = {}
+
 local function shiftFrameAnchorsY(frame, deltaY)
 	if not frame or not deltaY or abs(deltaY) <= 0.25 or not frame.GetNumPoints or not frame.GetPoint then
 		return
 	end
-	local pts = {}
 	local numPoints = frame:GetNumPoints() or 0
-	for i = 1, numPoints do
-		pts[i] = { frame:GetPoint(i) }
+	if numPoints <= 0 then
+		return
 	end
-	if #pts == 0 then
+	wipeTable(shiftPtsScratch)
+	local n = 0
+	for i = 1, numPoints do
+		local p, relTo, rp, x, y = frame:GetPoint(i)
+		if p then
+			local base = n * 5
+			shiftPtsScratch[base + 1] = p
+			shiftPtsScratch[base + 2] = relTo
+			shiftPtsScratch[base + 3] = rp
+			shiftPtsScratch[base + 4] = x or 0
+			shiftPtsScratch[base + 5] = (y or 0) + deltaY
+			n = n + 1
+		end
+	end
+	if n == 0 then
 		return
 	end
 	frame:ClearAllPoints()
-	for _, pt in ipairs(pts) do
-		frame:SetPoint(pt[1], pt[2], pt[3], pt[4] or 0, (pt[5] or 0) + deltaY)
+	for i = 0, n - 1 do
+		local base = i * 5
+		frame:SetPoint(shiftPtsScratch[base + 1], shiftPtsScratch[base + 2], shiftPtsScratch[base + 3], shiftPtsScratch[base + 4], shiftPtsScratch[base + 5])
 	end
+	wipeTable(shiftPtsScratch)
 end
 
 local function alignDockedTabsBody(primaryTab, primaryBottom, primaryHeight, primaryScale)

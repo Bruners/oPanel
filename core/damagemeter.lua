@@ -33,6 +33,7 @@ local _, ns = ...
 local min = math.min
 local max = math.max
 local floor = math.floor
+local abs = math.abs
 
 local WEAK_KEYS = { __mode = "k" }
 local function newWeakKeyTable()
@@ -53,11 +54,21 @@ local trackedAddons = {}
 local damageMeterTab = nil
 local activeManagedWindow = nil
 local activeManagedProvider = nil
+local activeAnchorParent = nil
+local activeAnchorCfg = nil
 local origPointsByWindow = newWeakKeyTable()
 local origSizeByWindow = newWeakKeyTable()
+local origMovableByWindow = newWeakKeyTable()
+local hookedMoveWindows = newWeakKeyTable()
+local origProviderLocked = newWeakKeyTable()
+local detailsCollapsedExtras = newWeakKeyTable()
 
 local hookedBgRegions = newWeakKeyTable()
 local origBgAlphas = newWeakKeyTable()
+local hookedBackdrops = newWeakKeyTable()
+local origBackdropColors = newWeakKeyTable()
+local origBackdropBorderColors = newWeakKeyTable()
+local settingBackdropColor = false
 local hookedControls = newWeakKeyTable()
 local hiddenControls = newWeakKeyTable()
 local hookedMinimizeWindows = newWeakKeyTable()
@@ -69,6 +80,9 @@ local origScrollBoxScale = newWeakKeyTable()
 local hookedScrollBoxAnchors = newWeakKeyTable()
 local applyingScrollBoxLayout = false
 local isCollapsedMode = false
+local lastAppliedBgWindow, lastAppliedBgHide, lastAppliedBgProvider = nil, nil, nil
+local lastAppliedCtrlWindow, lastAppliedCtrlHide, lastAppliedCtrlProvider = nil, nil, nil
+local lastAppliedHeaderWindow, lastAppliedHeaderApply, lastAppliedHeaderHex = nil, nil, nil
 local hookedHeaderFontStrings = newWeakKeyTable()
 local origHeaderTextColors = newWeakKeyTable()
 local origHeaderTexColors = newWeakKeyTable()
@@ -220,6 +234,85 @@ local function toggleBgRegion(region, hide)
 	end
 end
 
+local BACKDROP_PIECES = {
+	"Center",
+	"TopEdge",
+	"BottomEdge",
+	"LeftEdge",
+	"RightEdge",
+	"TopLeftCorner",
+	"TopRightCorner",
+	"BottomLeftCorner",
+	"BottomRightCorner",
+}
+
+local function onBackdropColorSet(self)
+	if settingBackdropColor or not shouldHideBackground() then
+		return
+	end
+	settingBackdropColor = true
+	if self.SetBackdropColor then
+		self:SetBackdropColor(0, 0, 0, 0)
+	end
+	if self.SetBackdropBorderColor then
+		self:SetBackdropBorderColor(0, 0, 0, 0)
+	end
+	settingBackdropColor = false
+end
+
+local function toggleBackdrop(frame, hide)
+	if not frame then
+		return
+	end
+	for i = 1, #BACKDROP_PIECES do
+		toggleBgRegion(frame[BACKDROP_PIECES[i]], hide)
+	end
+	if frame.SetBackdropColor or frame.SetBackdropBorderColor then
+		if hide then
+			if not origBackdropColors[frame] and frame.GetBackdropColor then
+				local r, g, b, a = frame:GetBackdropColor()
+				if r then
+					origBackdropColors[frame] = { r, g, b, a or 1 }
+				end
+			end
+			if not origBackdropBorderColors[frame] and frame.GetBackdropBorderColor then
+				local r, g, b, a = frame:GetBackdropBorderColor()
+				if r then
+					origBackdropBorderColors[frame] = { r, g, b, a or 1 }
+				end
+			end
+			if not hookedBackdrops[frame] then
+				hookedBackdrops[frame] = true
+				if frame.SetBackdropColor then
+					hooksecurefunc(frame, "SetBackdropColor", onBackdropColorSet)
+				end
+				if frame.SetBackdropBorderColor then
+					hooksecurefunc(frame, "SetBackdropBorderColor", onBackdropColorSet)
+				end
+			end
+			settingBackdropColor = true
+			if frame.SetBackdropColor then
+				frame:SetBackdropColor(0, 0, 0, 0)
+			end
+			if frame.SetBackdropBorderColor then
+				frame:SetBackdropBorderColor(0, 0, 0, 0)
+			end
+			settingBackdropColor = false
+		else
+			settingBackdropColor = true
+			local c = origBackdropColors[frame]
+			if c and frame.SetBackdropColor then
+				frame:SetBackdropColor(c[1], c[2], c[3], c[4])
+			end
+			local bc = origBackdropBorderColors[frame]
+			if bc and frame.SetBackdropBorderColor then
+				frame:SetBackdropBorderColor(bc[1], bc[2], bc[3], bc[4])
+			end
+			settingBackdropColor = false
+		end
+	end
+end
+
 local function findScrollWidgetsInList(sb, bar, ...)
 	local count = select("#", ...)
 	for i = 1, count do
@@ -325,11 +418,18 @@ function DM.ApplyBackground(dmWindow, hide, provider)
 	if not dmWindow then
 		return
 	end
+	local hideFlag = hide and true or false
 	local p = provider or DM.GetActiveProvider()
+	if dmWindow == lastAppliedBgWindow and hideFlag == lastAppliedBgHide and p == lastAppliedBgProvider then
+		return
+	end
+	lastAppliedBgWindow = dmWindow
+	lastAppliedBgHide = hideFlag
+	lastAppliedBgProvider = p
 	if p and p.applyBackground then
-		p.applyBackground(dmWindow, hide, toggleBgRegion, toggleBgRegionList)
+		p.applyBackground(dmWindow, hideFlag, toggleBgRegion, toggleBgRegionList)
 	else
-		DM.ApplyGenericBackground(dmWindow, hide)
+		DM.ApplyGenericBackground(dmWindow, hideFlag)
 	end
 end
 
@@ -501,17 +601,24 @@ function DM.ApplyControls(dmWindow, hide, provider)
 	if not dmWindow then
 		return
 	end
+	local hideFlag = hide and true or false
+	local p = provider or DM.GetActiveProvider()
+	if dmWindow == lastAppliedCtrlWindow and hideFlag == lastAppliedCtrlHide and p == lastAppliedCtrlProvider and (not hideFlag or not isWindowMinimized(dmWindow)) then
+		return
+	end
+	lastAppliedCtrlWindow = dmWindow
+	lastAppliedCtrlHide = hideFlag
+	lastAppliedCtrlProvider = p
 	local expanded = true
-	if hide then
+	if hideFlag then
 		expanded = DM.EnsureExpanded(dmWindow)
 	end
-	local p = provider or DM.GetActiveProvider()
 	if p and p.applyControls then
-		p.applyControls(dmWindow, hide, toggleControl)
+		p.applyControls(dmWindow, hideFlag, toggleControl)
 	else
-		DM.ApplyGenericControls(dmWindow, hide)
+		DM.ApplyGenericControls(dmWindow, hideFlag)
 	end
-	if hide and not expanded then
+	if hideFlag and not expanded then
 		toggleControl(dmWindow.MinimizeButton, false)
 		if dmWindow.Header then
 			toggleControl(dmWindow.Header.MinimizeButton, false)
@@ -592,15 +699,38 @@ local function computeCompactScrollScale(dmWindow, baseScale)
 	return min(baseScale, max(0.45, (availH / neededH) * baseScale))
 end
 
+local function setScaleIfChanged(frame, targetScale)
+	if not frame or not frame.SetScale or not targetScale then
+		return
+	end
+	local cur = frame.GetScale and frame:GetScale()
+	if not cur or abs(cur - targetScale) > 0.0005 then
+		frame:SetScale(targetScale)
+	end
+end
+
+local function pointMatches(frame, idx, expPoint, expRelTo, expRelPoint, expX, expY)
+	local p, relTo, rp, x, y = frame:GetPoint(idx)
+	if p ~= expPoint or relTo ~= expRelTo or rp ~= expRelPoint then
+		return false
+	end
+	return abs((x or 0) - expX) <= 0.25 and abs((y or 0) - expY) <= 0.25
+end
+
+local function pointsMatch2(frame, p1, rel1, rp1, x1, y1, p2, rel2, rp2, x2, y2)
+	if not frame.GetNumPoints or not frame.GetPoint or frame:GetNumPoints() ~= 2 then
+		return false
+	end
+	return pointMatches(frame, 1, p1, rel1, rp1, x1, y1) and pointMatches(frame, 2, p2, rel2, rp2, x2, y2)
+end
+
 local function restoreScrollBoxScale(sb)
 	if not sb or origScrollBoxScale[sb] == nil then
 		return
 	end
 	local origScale = origScrollBoxScale[sb]
 	origScrollBoxScale[sb] = nil
-	if sb.SetScale then
-		sb:SetScale(origScale)
-	end
+	setScaleIfChanged(sb, origScale)
 end
 
 local applyScrollBoxLayout
@@ -650,12 +780,12 @@ applyScrollBoxLayout = function(dmWindow, sb, bar, hide, compact)
 			origScrollBoxScale[sb] = scale
 		end
 		scale = computeCompactScrollScale(dmWindow, origScrollBoxScale[sb])
-		sb:SetScale(scale)
+		setScaleIfChanged(sb, scale)
 		if localPlayerEntry and localPlayerEntry.SetScale then
 			if origScrollBoxScale[localPlayerEntry] == nil then
 				origScrollBoxScale[localPlayerEntry] = (localPlayerEntry.GetScale and localPlayerEntry:GetScale()) or 1
 			end
-			localPlayerEntry:SetScale(scale)
+			setScaleIfChanged(localPlayerEntry, scale)
 		end
 	else
 		restoreScrollBoxScale(sb)
@@ -670,14 +800,22 @@ applyScrollBoxLayout = function(dmWindow, sb, bar, hide, compact)
 	local invScale = (scale > 0) and (1 / scale) or 1
 	applyingScrollBoxLayout = true
 	if hide then
-		sb:ClearAllPoints()
-		sb:SetPoint("TOPLEFT", dmWindow, "TOPLEFT", 2 * invScale, -4 * invScale)
-		sb:SetPoint("BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", -2 * invScale, 2 * invScale)
+		local x1, y1 = 2 * invScale, -4 * invScale
+		local x2, y2 = -2 * invScale, 2 * invScale
+		if not pointsMatch2(sb, "TOPLEFT", dmWindow, "TOPLEFT", x1, y1, "BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", x2, y2) then
+			sb:ClearAllPoints()
+			sb:SetPoint("TOPLEFT", dmWindow, "TOPLEFT", x1, y1)
+			sb:SetPoint("BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", x2, y2)
+		end
 	elseif compact and dmWindow.Header then
 		local rightOffset = (bar and bar.IsShown and bar:IsShown()) and -16 or -1
-		sb:ClearAllPoints()
-		sb:SetPoint("TOPLEFT", dmWindow.Header, "BOTTOMLEFT", 5 * invScale, -2 * invScale)
-		sb:SetPoint("BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", rightOffset * invScale, 6 * invScale)
+		local x1, y1 = 5 * invScale, -2 * invScale
+		local x2, y2 = rightOffset * invScale, 6 * invScale
+		if not pointsMatch2(sb, "TOPLEFT", dmWindow.Header, "BOTTOMLEFT", x1, y1, "BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", x2, y2) then
+			sb:ClearAllPoints()
+			sb:SetPoint("TOPLEFT", dmWindow.Header, "BOTTOMLEFT", x1, y1)
+			sb:SetPoint("BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", x2, y2)
+		end
 	elseif origScrollBoxPoints[sb] then
 		sb:ClearAllPoints()
 		for _, pt in ipairs(origScrollBoxPoints[sb]) do
@@ -685,6 +823,21 @@ applyScrollBoxLayout = function(dmWindow, sb, bar, hide, compact)
 		end
 	end
 	applyingScrollBoxLayout = false
+end
+
+function DM.GetTopInset(dmWindow, collapsed)
+	if not dmWindow then
+		return 0
+	end
+	local p = DM.GetActiveProvider()
+	if p and p.getTopInset then
+		local isCol = collapsed
+		if isCol == nil then
+			isCol = isCollapsedMode
+		end
+		return p.getTopInset(dmWindow, isCol) or 0
+	end
+	return 0
 end
 
 function DM.ApplyCollapsedState(dmWindow, collapsed, forceRestore)
@@ -706,6 +859,18 @@ function DM.ApplyCollapsedState(dmWindow, collapsed, forceRestore)
 		toggleCollapsedWidget(dmWindow.Header.SessionDropdown, hide)
 		toggleCollapsedWidget(dmWindow.Header.SettingsDropdown, hide)
 		toggleCollapsedWidget(dmWindow.Header.SessionTimer, hide)
+	end
+
+	local p = DM.GetActiveProvider()
+	if p and p.applyCollapsed then
+		p.applyCollapsed(dmWindow, hide, toggleCollapsedWidget)
+	end
+	if not forceRestore and p and p.getTopInset and dmWindow == activeManagedWindow and activeAnchorParent and activeAnchorCfg and DM.CanModifyNow(dmWindow) then
+		local topInset = p.getTopInset(dmWindow, hide) or 0
+		dmWindow:ClearAllPoints()
+		dmWindow:SetPoint("BOTTOM", activeAnchorParent, "BOTTOM", 0, 4)
+		dmWindow:SetPoint("TOP", activeAnchorParent, "TOP", 0, -topInset)
+		dmWindow:SetPoint(activeAnchorCfg.point, activeAnchorParent, activeAnchorCfg.point, activeAnchorCfg.offset, 0)
 	end
 
 	local compact = (not forceRestore) and DM.GetManagedSlot() ~= nil and getDB().damageMeterCompactCollapsed == true
@@ -821,25 +986,88 @@ function DM.ApplyHeaderStyle(dmWindow, apply)
 	if not dmWindow then
 		return
 	end
+	local applyFlag = apply and true or false
+	local db = getDB()
+	local hex = db.damageMeterHeaderColor or (ns.DEFAULTS and ns.DEFAULTS.damageMeterHeaderColor) or "ffa335ee"
+	if dmWindow == lastAppliedHeaderWindow and applyFlag == lastAppliedHeaderApply and (not applyFlag or hex == lastAppliedHeaderHex) then
+		return
+	end
+	lastAppliedHeaderWindow = dmWindow
+	lastAppliedHeaderApply = applyFlag
+	lastAppliedHeaderHex = hex
 	local r, g, b = getHeaderColorRGB()
 
 	if dmWindow.GetRegions then
-		styleHeaderRegionList(apply, r, g, b, false, dmWindow:GetRegions())
+		styleHeaderRegionList(applyFlag, r, g, b, false, dmWindow:GetRegions())
 	end
 	if dmWindow.Header then
-		styleHeaderFontString(dmWindow.Header.Text or dmWindow.Header.Title or dmWindow.Header.TypeName or dmWindow.Header.SessionName, apply, r, g, b)
+		styleHeaderFontString(dmWindow.Header.Text or dmWindow.Header.Title or dmWindow.Header.TypeName or dmWindow.Header.SessionName, applyFlag, r, g, b)
 		if dmWindow.Header.GetRegions then
-			styleHeaderRegionList(apply, r, g, b, false, dmWindow.Header:GetRegions())
+			styleHeaderRegionList(applyFlag, r, g, b, false, dmWindow.Header:GetRegions())
 		end
-		styleHeaderButton(dmWindow.Header.DamageMeterTypeDropdown, apply, r, g, b)
-		styleHeaderButton(dmWindow.Header.SessionDropdown, apply, r, g, b)
-		styleHeaderButton(dmWindow.Header.SettingsDropdown, apply, r, g, b)
+		styleHeaderButton(dmWindow.Header.DamageMeterTypeDropdown, applyFlag, r, g, b)
+		styleHeaderButton(dmWindow.Header.SessionDropdown, applyFlag, r, g, b)
+		styleHeaderButton(dmWindow.Header.SettingsDropdown, applyFlag, r, g, b)
 	end
 
-	styleHeaderButton(dmWindow.DamageMeterTypeDropdown, apply, r, g, b)
-	styleHeaderButton(dmWindow.SessionDropdown, apply, r, g, b)
-	styleHeaderButton(dmWindow.SettingsDropdown, apply, r, g, b)
-	styleHeaderFontString(dmWindow.SessionTimer, apply, r, g, b)
+	styleHeaderButton(dmWindow.DamageMeterTypeDropdown, applyFlag, r, g, b)
+	styleHeaderButton(dmWindow.SessionDropdown, applyFlag, r, g, b)
+	styleHeaderButton(dmWindow.SettingsDropdown, applyFlag, r, g, b)
+	styleHeaderFontString(dmWindow.SessionTimer, applyFlag, r, g, b)
+	local p = DM.GetActiveProvider()
+	if p and p.applyHeaderStyle then
+		p.applyHeaderStyle(dmWindow, applyFlag, r, g, b, styleHeaderButton, styleHeaderFontString)
+	end
+end
+
+local function reanchorActiveWindow()
+	if not activeManagedWindow or not activeAnchorParent or not activeAnchorCfg or not DM.CanModifyNow(activeManagedWindow) then
+		return
+	end
+	local topInset = DM.GetTopInset(activeManagedWindow, isCollapsedMode)
+	activeManagedWindow:ClearAllPoints()
+	activeManagedWindow:SetPoint("BOTTOM", activeAnchorParent, "BOTTOM", 0, 4)
+	activeManagedWindow:SetPoint("TOP", activeAnchorParent, "TOP", 0, -topInset)
+	activeManagedWindow:SetPoint(activeAnchorCfg.point, activeAnchorParent, activeAnchorCfg.point, activeAnchorCfg.offset, 0)
+end
+
+local function onManagedWindowStartMoving(self)
+	if DM.GetManagedSlot() ~= nil and (self == activeManagedWindow or (activeManagedWindow and self.GetParent and self:GetParent() == activeManagedWindow)) then
+		if self.StopMovingOrSizing then
+			self:StopMovingOrSizing()
+		end
+		reanchorActiveWindow()
+	end
+end
+
+local function lockFrameMovement(frame, lock)
+	if not frame or not DM.CanModifyNow(frame) then
+		return
+	end
+	if lock then
+		if origMovableByWindow[frame] == nil and frame.IsMovable then
+			origMovableByWindow[frame] = frame:IsMovable() and true or false
+		end
+		if frame.SetMovable then
+			frame:SetMovable(false)
+		end
+		if frame.RegisterForDrag then
+			frame:RegisterForDrag()
+		end
+		if not hookedMoveWindows[frame] and frame.StartMoving then
+			hookedMoveWindows[frame] = true
+			hooksecurefunc(frame, "StartMoving", onManagedWindowStartMoving)
+		end
+	elseif origMovableByWindow[frame] ~= nil then
+		local wasMovable = origMovableByWindow[frame]
+		origMovableByWindow[frame] = nil
+		if frame.SetMovable then
+			frame:SetMovable(wasMovable)
+		end
+		if wasMovable and frame.RegisterForDrag then
+			frame:RegisterForDrag("LeftButton")
+		end
+	end
 end
 
 local function restoreManagedWindow(dmWindow, provider, sharedSlotHidden)
@@ -856,6 +1084,13 @@ local function restoreManagedWindow(dmWindow, provider, sharedSlotHidden)
 	DM.ApplyHeaderStyle(dmWindow, false)
 	DM.ApplyBackground(dmWindow, false, provider)
 	DM.ApplyControls(dmWindow, false, provider)
+	if provider and provider.applyLock then
+		provider.applyLock(dmWindow, false, lockFrameMovement)
+	end
+	lockFrameMovement(dmWindow, false)
+	lastAppliedBgWindow, lastAppliedBgHide, lastAppliedBgProvider = nil, nil, nil
+	lastAppliedCtrlWindow, lastAppliedCtrlHide, lastAppliedCtrlProvider = nil, nil, nil
+	lastAppliedHeaderWindow, lastAppliedHeaderApply, lastAppliedHeaderHex = nil, nil, nil
 	local savedPoints = origPointsByWindow[dmWindow]
 	if savedPoints and dmWindow.ClearAllPoints and dmWindow.SetPoint then
 		dmWindow:ClearAllPoints()
@@ -906,14 +1141,24 @@ function DM.AnchorToSlot(addon, dmWindow, slot, width, anchorSlots, sharedSlotHi
 	end
 	activeManagedWindow = dmWindow
 	activeManagedProvider = DM.GetActiveProvider()
+	activeAnchorParent = addon
+	activeAnchorCfg = cfg
 	if dmWindow.SetClampedToScreen then
 		dmWindow:SetClampedToScreen(false)
 	end
 	dmWindow:SetWidth(width)
+	if dmWindow.SetLength then
+		dmWindow:SetLength(width)
+	end
+	local topInset = DM.GetTopInset(dmWindow, isCollapsedMode)
 	dmWindow:ClearAllPoints()
 	dmWindow:SetPoint("BOTTOM", addon, "BOTTOM", 0, 4)
-	dmWindow:SetPoint("TOP", addon, "TOP", 0, 0)
+	dmWindow:SetPoint("TOP", addon, "TOP", 0, -topInset)
 	dmWindow:SetPoint(cfg.point, addon, cfg.point, cfg.offset, 0)
+	lockFrameMovement(dmWindow, true)
+	if activeManagedProvider and activeManagedProvider.applyLock then
+		activeManagedProvider.applyLock(dmWindow, true, lockFrameMovement)
+	end
 	return true, false
 end
 
@@ -929,6 +1174,8 @@ function DM.Restore(sharedSlotHidden)
 	end
 	activeManagedWindow = nil
 	activeManagedProvider = nil
+	activeAnchorParent = nil
+	activeAnchorCfg = nil
 	return false
 end
 
@@ -1090,17 +1337,76 @@ DM.RegisterProvider({
 	end,
 })
 
+local function getDetailsInstance()
+	if _G.Details and _G.Details.GetWindow then
+		return _G.Details:GetWindow(1)
+	end
+	return nil
+end
+
+local function getDetailsUpFrame(win)
+	return (win and win.up_frame) or _G.DetailsUpFrame1
+end
+
 local function getDetailsWindow()
 	if _G.DetailsBaseFrame1 then
 		return _G.DetailsBaseFrame1
 	end
-	if _G.Details and _G.Details.GetWindow then
-		local inst = _G.Details:GetWindow(1)
-		if inst and inst.baseframe then
-			return inst.baseframe
-		end
+	local inst = getDetailsInstance()
+	if inst and inst.baseframe then
+		return inst.baseframe
 	end
 	return nil
+end
+
+local DETAILS_HEADER_KEYS = {
+	"top_bg",
+	"top_bar",
+	"ball",
+	"ball_point",
+	"emblem",
+	"fechar",
+	"report",
+	"reset",
+	"segment",
+	"mode",
+	"attribute",
+	"plugin_icon",
+	"button_stretch",
+	"attribute_text",
+	"options",
+	"config",
+	"segments",
+	"bookmark",
+	"instances",
+	"menu_bg",
+	"titlebar",
+}
+
+local function sweepAboveList(winTop, excludeA, excludeB, toggleCollapsedWidgetFn, ...)
+	local count = select("#", ...)
+	for i = 1, count do
+		local w = select(i, ...)
+		if w and w ~= excludeA and w ~= excludeB and w.GetTop and w.GetBottom then
+			local top, bottom = w:GetTop(), w:GetBottom()
+			if top and bottom and top > winTop + 1 and bottom >= winTop - 6 then
+				detailsCollapsedExtras[w] = true
+				toggleCollapsedWidgetFn(w, true)
+			end
+		end
+	end
+end
+
+local function sweepAboveFrame(container, winTop, excludeA, excludeB, toggleCollapsedWidgetFn)
+	if not container or not winTop then
+		return
+	end
+	if container.GetChildren then
+		sweepAboveList(winTop, excludeA, excludeB, toggleCollapsedWidgetFn, container:GetChildren())
+	end
+	if container.GetRegions then
+		sweepAboveList(winTop, excludeA, excludeB, toggleCollapsedWidgetFn, container:GetRegions())
+	end
 end
 
 DM.RegisterProvider({
@@ -1110,20 +1416,150 @@ DM.RegisterProvider({
 	isEnabled = function()
 		return getDetailsWindow() ~= nil
 	end,
+	getTopInset = function(win, collapsed)
+		if collapsed then
+			return 4
+		end
+		local up = getDetailsUpFrame(win)
+		if up and up.GetHeight then
+			local h = up:GetHeight() or 0
+			if h > 0 then
+				return h + 4
+			end
+		end
+		local inst = getDetailsInstance()
+		if inst and inst.titlebar_height and inst.titlebar_height > 0 then
+			return inst.titlebar_height + 4
+		end
+		return 24
+	end,
 	applyBackground = function(win, hide, toggleBgRegionFn, toggleBgRegionListFn)
 		DM.ApplyGenericBackground(win, hide)
+		toggleBackdrop(win, hide)
 		toggleBgRegionFn(win.bg1, hide)
+		toggleBgRegionFn(win.bg_frame, hide)
+		toggleBackdrop(win.bg_frame, hide)
 		toggleBgRegionFn(win.backdrop, hide)
+		toggleBackdrop(win.backdrop, hide)
+		toggleBgRegionFn(win.wallpaper, hide)
+		toggleBgRegionFn(win.bgdisplay, hide)
+		toggleBackdrop(win.bgdisplay, hide)
+		toggleBgRegionFn(_G.DetailsBgDisplay1, hide)
+		toggleBgRegionFn(_G.DetailsWallpaper1, hide)
 		if win.bg_frame and win.bg_frame.GetRegions then
 			toggleBgRegionListFn(hide, true, win.bg_frame:GetRegions())
 		end
+		local inst = getDetailsInstance()
+		if inst then
+			toggleBgRegionFn(inst.bgframe, hide)
+			toggleBackdrop(inst.bgframe, hide)
+			toggleBgRegionFn(inst.bgdisplay, hide)
+			toggleBackdrop(inst.bgdisplay, hide)
+			toggleBackdrop(inst.rowframe, hide)
+		end
+		local up = getDetailsUpFrame(win)
+		if up then
+			toggleBackdrop(up, hide)
+			toggleBgRegionFn(up.bg, hide)
+			toggleBgRegionFn(up.NineSlice, hide)
+			toggleBgRegionFn(up.Backdrop, hide)
+			if up.GetRegions then
+				toggleBgRegionListFn(hide, false, up:GetRegions())
+			end
+		end
+		if type(win.cabecalho) == "table" then
+			toggleBgRegionFn(win.cabecalho.top_bg, hide)
+			toggleBgRegionFn(win.cabecalho.top_bar, hide)
+		end
+		toggleBgRegionFn(_G.DetailsTopBar1, hide)
 	end,
 	applyControls = function(win, hide, toggleControlFn)
 		DM.ApplyGenericControls(win, hide)
 		toggleControlFn(win.button_close, hide)
 		toggleControlFn(win.resize_left, hide)
 		toggleControlFn(win.resize_right, hide)
+		toggleControlFn(win.resize_esquerda, hide)
+		toggleControlFn(win.resize_direita, hide)
 		toggleControlFn(win.stretch_button, hide)
+		toggleControlFn(win.button_stretch, hide)
+		toggleControlFn(win.lock_button, hide)
+		toggleControlFn(_G.DetailsCloseButton1, hide)
+		if type(win.cabecalho) == "table" then
+			toggleControlFn(win.cabecalho.fechar, hide)
+			toggleControlFn(win.cabecalho.button_stretch, hide)
+		end
+		local up = getDetailsUpFrame(win)
+		if up then
+			toggleControlFn(up.fechar, hide)
+			toggleControlFn(up.close, hide)
+		end
+	end,
+	applyCollapsed = function(win, hide, toggleCollapsedWidgetFn)
+		toggleCollapsedWidgetFn(getDetailsUpFrame(win), hide)
+		toggleCollapsedWidgetFn(win.titlebar, hide)
+		if type(win.cabecalho) == "table" then
+			for i = 1, #DETAILS_HEADER_KEYS do
+				toggleCollapsedWidgetFn(win.cabecalho[DETAILS_HEADER_KEYS[i]], hide)
+			end
+		end
+		local inst = getDetailsInstance()
+		if inst then
+			toggleCollapsedWidgetFn(inst.menu_attribute_string, hide)
+			toggleCollapsedWidgetFn(inst.atributo_nome, hide)
+			toggleCollapsedWidgetFn(inst.titlebar, hide)
+		end
+		if hide then
+			local winTop = win.GetTop and win:GetTop()
+			if winTop then
+				local rowFrame = inst and inst.rowframe
+				sweepAboveFrame(win, winTop, rowFrame, win.bg_frame, toggleCollapsedWidgetFn)
+				if inst and inst.floatingframe and inst.floatingframe ~= win and inst.floatingframe ~= rowFrame then
+					sweepAboveFrame(inst.floatingframe, winTop, rowFrame, win.bg_frame, toggleCollapsedWidgetFn)
+				end
+			end
+		else
+			for w in pairs(detailsCollapsedExtras) do
+				detailsCollapsedExtras[w] = nil
+				toggleCollapsedWidgetFn(w, false)
+			end
+		end
+	end,
+	applyLock = function(win, locked, lockFrameFn)
+		local inst = getDetailsInstance()
+		local up = getDetailsUpFrame(win)
+		lockFrameFn(up, locked)
+		if inst and inst.floatingframe and inst.floatingframe ~= win then
+			lockFrameFn(inst.floatingframe, locked)
+		end
+		if inst and inst.LockInstance then
+			if locked then
+				if origProviderLocked[win] == nil then
+					origProviderLocked[win] = inst.is_locked and true or false
+				end
+				if not inst.is_locked then
+					pcall(inst.LockInstance, inst, true)
+				end
+			elseif origProviderLocked[win] ~= nil then
+				local wasLocked = origProviderLocked[win]
+				origProviderLocked[win] = nil
+				if not wasLocked then
+					pcall(inst.LockInstance, inst, false)
+				end
+			end
+		end
+	end,
+	applyHeaderStyle = function(win, apply, r, g, b, styleHeaderButtonFn, styleHeaderFontStringFn)
+		local up = getDetailsUpFrame(win)
+		if up then
+			styleHeaderButtonFn(up, apply, r, g, b)
+		end
+		if type(win.cabecalho) == "table" and win.cabecalho.attribute_text then
+			styleHeaderFontStringFn(win.cabecalho.attribute_text, apply, r, g, b)
+		end
+		local inst = getDetailsInstance()
+		if inst and inst.menu_attribute_string then
+			styleHeaderFontStringFn(inst.menu_attribute_string, apply, r, g, b)
+		end
 	end,
 })
 
@@ -1147,6 +1583,86 @@ DM.RegisterProvider({
 	isEnabled = function()
 		return getSkadaWindow() ~= nil
 	end,
+	getTopInset = function(win, collapsed)
+		if collapsed then
+			return 4
+		end
+		local btn = win.button
+		if btn and btn.GetHeight then
+			local h = btn:GetHeight() or 0
+			if h > 0 then
+				return h + 4
+			end
+		end
+		return 24
+	end,
+	applyBackground = function(win, hide, toggleBgRegionFn, toggleBgRegionListFn)
+		DM.ApplyGenericBackground(win, hide)
+		toggleBackdrop(win, hide)
+		toggleBgRegionFn(win.bgframe, hide)
+		toggleBackdrop(win.bgframe, hide)
+		toggleBgRegionFn(win.borderFrame, hide)
+		toggleBackdrop(win.borderFrame, hide)
+		toggleBgRegionFn(win.bg, hide)
+		toggleBackdrop(win.bg, hide)
+		toggleBgRegionFn(win.backdrop, hide)
+		toggleBackdrop(win.backdrop, hide)
+		if win.bgframe and win.bgframe.GetRegions then
+			toggleBgRegionListFn(hide, true, win.bgframe:GetRegions())
+		end
+		if win.borderFrame and win.borderFrame.GetRegions then
+			toggleBgRegionListFn(hide, true, win.borderFrame:GetRegions())
+		end
+		local btn = win.button
+		if btn then
+			toggleBackdrop(btn, hide)
+			toggleBgRegionFn(btn.bg, hide)
+			toggleBgRegionFn(btn.NineSlice, hide)
+			toggleBgRegionFn(btn.Backdrop, hide)
+			if btn.GetRegions then
+				toggleBgRegionListFn(hide, false, btn:GetRegions())
+			end
+		end
+	end,
+	applyControls = function(win, hide, toggleControlFn)
+		DM.ApplyGenericControls(win, hide)
+		toggleControlFn(win.resizer, hide)
+		toggleControlFn(win.sizer_se, hide)
+		toggleControlFn(win.sizer_s, hide)
+		toggleControlFn(win.sizer_e, hide)
+		toggleControlFn(win.resizebutton, hide)
+	end,
+	applyCollapsed = function(win, hide, toggleCollapsedWidgetFn)
+		toggleCollapsedWidgetFn(win.button, hide)
+	end,
+	applyLock = function(win, locked, lockFrameFn)
+		lockFrameFn(win.button, locked)
+		if locked then
+			if origProviderLocked[win] == nil then
+				origProviderLocked[win] = (win.IsLocked and win:IsLocked()) or win.locked or false
+			end
+			if win.Lock then
+				pcall(win.Lock, win)
+			end
+		elseif origProviderLocked[win] ~= nil then
+			local wasLocked = origProviderLocked[win]
+			origProviderLocked[win] = nil
+			if not wasLocked and win.Unlock then
+				pcall(win.Unlock, win)
+			end
+		end
+	end,
+	applyHeaderStyle = function(win, apply, r, g, b, styleHeaderButtonFn)
+		if win.button then
+			styleHeaderButtonFn(win.button, apply, r, g, b)
+		end
+	end,
+	onRestore = function(win)
+		if win.SetLength and origSizeByWindow[win] then
+			win:SetLength(origSizeByWindow[win][1])
+		end
+		win:Show()
+	end,
 })
 
 local function getRecountWindow()
@@ -1165,5 +1681,16 @@ DM.RegisterProvider({
 		toggleControlFn(win.CloseButton, hide)
 		toggleControlFn(win.DragBottomLeft, hide)
 		toggleControlFn(win.DragBottomRight, hide)
+	end,
+	applyLock = function(win, locked)
+		if locked then
+			if origProviderLocked[win] == nil then
+				origProviderLocked[win] = win.isLocked and true or false
+			end
+			win.isLocked = true
+		elseif origProviderLocked[win] ~= nil then
+			win.isLocked = origProviderLocked[win]
+			origProviderLocked[win] = nil
+		end
 	end,
 })
