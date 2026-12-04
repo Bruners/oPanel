@@ -1,5 +1,24 @@
 # Changelog
 
+## v2.0.2
+### Added
+- **Experience Bar (`Options -> AddOns -> oPanel -> Experience Bar`)**:
+  - Centered or full-width experience bar attached to oPanel's top border with hover tooltip (level, current/max XP, remaining XP, and rested XP).
+  - Configurable width, height (`1–16 px`), horizontal/vertical offsets, statusbar texture (`LibSharedMedia-3.0`), independent **Show Border** (`Border Color`, `Border Opacity`, `Border Size`) and **Show 10% Ticks** (`Tick Color`, `Tick Opacity`), fill/rested/background colors & opacities, optional small-font XP numbers (font, size, color), and **Hide at Max Level**.
+- **Damage Meter Compact Bars**:
+  - Optional **Compact Bars (Fit 3 Lines)** scaling for the attached Blizzard Damage Meter so 3 rows fit cleanly when collapsed and stay consistent when expanded.
+- **Automated Packaging**:
+  - Added GitHub Actions release workflow (`.github/workflows/release.yml`) using `BigWigsMods/packager` and `@project-version@` auto-versioning in `oPanel.toc`.
+
+### Changed & Optimized
+- Expanded the `oPanel` Settings category by default so subcategories (`Styling`, `Damage Meter`, `Experience Bar`) are immediately visible.
+- Decoupled Experience Bar option updates from panel styling, cached `WorldFrame` scale during slide animation, added Damage Meter region/header dirty checks and `ScrollBox` anchor/scale guards, lazy-created Experience Bar frames with update caching, and eliminated per-call table/closure allocations in `core/tabs.lua` and `core/panel.lua`.
+
+### Fixed
+- Ensured the docked Blizzard Damage Meter expands safely when its minimize button is hidden (with a Forever `1.60.1` secret `specIconID` guard to avoid taint errors).
+- Improved **Skada** and **Details!** docking: inset title bars cleanly below oPanel tabs, suppressed `BackdropTemplate` borders/backgrounds and resize/close handles, and hid external headers cleanly when collapsed.
+- Locked managed chat frames (`ChatFrame1`, `ChatFrame2` Combat Log, `ChatFrame4`) and docked Damage Meters (Blizzard, Details!, Skada, Recount) against accidental mouse dragging while preserving tab clicks and context menus.
+
 ## v2.0.1
 ### Added
 - **Damage Meter Integration (`Options -> AddOns -> oPanel -> Damage Meter`)**:
