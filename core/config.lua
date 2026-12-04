@@ -45,6 +45,7 @@ local DEFAULTS = {
 	damageMeterProvider = "auto",
 	damageMeterAnchor = "none",
 	hideDamageMeterBackground = true,
+	damageMeterCompactCollapsed = false,
 	damageMeterHeaderColor = "ffa335ee",
 	startExpanded = true,
 	editBoxOnTop = true,
@@ -506,6 +507,12 @@ local DAMAGE_METER_SCHEMA = {
 		kind = "checkbox",
 		label = "OPT_HIDE_DAMAGE_METER_BG",
 		tooltip = "OPT_HIDE_DAMAGE_METER_BG_TOOLTIP",
+	},
+	{
+		key = "damageMeterCompactCollapsed",
+		kind = "checkbox",
+		label = "OPT_DAMAGE_METER_COMPACT_COLLAPSED",
+		tooltip = "OPT_DAMAGE_METER_COMPACT_COLLAPSED_TOOLTIP",
 	},
 	{
 		key = "damageMeterHeaderColor",

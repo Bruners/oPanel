@@ -30,6 +30,7 @@
 ---------------------------------------------------------------------------]]
 local _, ns = ...
 
+local min = math.min
 local max = math.max
 local floor = math.floor
 
@@ -59,9 +60,14 @@ local hookedBgRegions = newWeakKeyTable()
 local origBgAlphas = newWeakKeyTable()
 local hookedControls = newWeakKeyTable()
 local hiddenControls = newWeakKeyTable()
+local hookedMinimizeWindows = newWeakKeyTable()
+local forcingExpanded = false
 local hookedCollapsedWidgets = newWeakKeyTable()
 local hiddenCollapsedWidgets = newWeakKeyTable()
 local origScrollBoxPoints = newWeakKeyTable()
+local origScrollBoxScale = newWeakKeyTable()
+local hookedScrollBoxAnchors = newWeakKeyTable()
+local applyingScrollBoxLayout = false
 local isCollapsedMode = false
 local hookedHeaderFontStrings = newWeakKeyTable()
 local origHeaderTextColors = newWeakKeyTable()
@@ -328,7 +334,7 @@ function DM.ApplyBackground(dmWindow, hide, provider)
 end
 
 local function onControlShow(self)
-	if DM.GetManagedSlot() ~= nil then
+	if hiddenControls[self] and DM.GetManagedSlot() ~= nil then
 		if self.SetAlpha then
 			self:SetAlpha(0)
 		end
@@ -339,7 +345,7 @@ local function onControlShow(self)
 end
 
 local function onControlSetShown(self, shown)
-	if shown and DM.GetManagedSlot() ~= nil then
+	if shown and hiddenControls[self] and DM.GetManagedSlot() ~= nil then
 		if self.SetAlpha then
 			self:SetAlpha(0)
 		end
@@ -394,15 +400,122 @@ function DM.ApplyGenericControls(dmWindow, hide)
 	end
 end
 
+local function isWindowMinimized(dmWindow)
+	if not dmWindow then
+		return false
+	end
+	if dmWindow.IsMinimized and dmWindow:IsMinimized() then
+		return true
+	end
+	local container = dmWindow.MinimizeContainer or (dmWindow.GetMinimizeContainer and dmWindow:GetMinimizeContainer())
+	if container and container.IsShown and not container:IsShown() then
+		return true
+	end
+	return false
+end
+
+local function hasCombatEntries(dmWindow)
+	local sb = getDamageMeterScrollWidgets(dmWindow)
+	if sb and sb.GetDataProviderSize then
+		return (sb:GetDataProviderSize() or 0) > 0
+	end
+	return false
+end
+
+local function expandWindowBody(dmWindow, container)
+	local owner = dmWindow.GetDamageMeterOwner and dmWindow:GetDamageMeterOwner()
+	if owner and owner.SetSessionWindowMinimized and owner.GetSessionWindowData then
+		local idx, data = owner:GetSessionWindowData(dmWindow)
+		if idx and data then
+			owner:SetSessionWindowMinimized(dmWindow, false)
+			return
+		end
+	end
+	if dmWindow.SetMinimized then
+		dmWindow:SetMinimized(false)
+	elseif container and container.Show then
+		container:Show()
+	end
+end
+
+local function expandWindow(dmWindow)
+	if not dmWindow or forcingExpanded or not DM.CanModifyNow(dmWindow) then
+		return false
+	end
+	local container = dmWindow.MinimizeContainer or (dmWindow.GetMinimizeContainer and dmWindow:GetMinimizeContainer())
+	if container and not DM.CanModifyNow(container) then
+		return false
+	end
+	if not isWindowMinimized(dmWindow) then
+		return true
+	end
+	-- Avoid calling SetMinimized(false) from tainted addon code when ScrollBox already holds
+	-- secret combat entries, as Blizzard's DamageMeterEntry.lua compares specIconID unsafely.
+	if hasCombatEntries(dmWindow) then
+		return false
+	end
+
+	forcingExpanded = true
+	local ok, err = pcall(expandWindowBody, dmWindow, container)
+	forcingExpanded = false
+	if not ok then
+		error(err)
+	end
+	return not isWindowMinimized(dmWindow)
+end
+
+local function onWindowSetMinimized(self, minimized)
+	if forcingExpanded or DM.GetManagedSlot() == nil or self ~= DM.GetWindow() then
+		return
+	end
+	if minimized then
+		if not expandWindow(self) then
+			toggleControl(self.MinimizeButton, false)
+			if self.Header then
+				toggleControl(self.Header.MinimizeButton, false)
+			end
+		end
+	else
+		toggleControl(self.MinimizeButton, true)
+		if self.Header then
+			toggleControl(self.Header.MinimizeButton, true)
+		end
+	end
+end
+
+--- Ensure a managed damage meter window is expanded when safe, or keep its expand button visible until clicked.
+--- @param dmWindow Frame|nil
+--- @return boolean expanded
+function DM.EnsureExpanded(dmWindow)
+	if not dmWindow then
+		return true
+	end
+	if not hookedMinimizeWindows[dmWindow] and dmWindow.SetMinimized then
+		hookedMinimizeWindows[dmWindow] = true
+		hooksecurefunc(dmWindow, "SetMinimized", onWindowSetMinimized)
+	end
+	return expandWindow(dmWindow)
+end
+
 function DM.ApplyControls(dmWindow, hide, provider)
 	if not dmWindow then
 		return
+	end
+	local expanded = true
+	if hide then
+		expanded = DM.EnsureExpanded(dmWindow)
 	end
 	local p = provider or DM.GetActiveProvider()
 	if p and p.applyControls then
 		p.applyControls(dmWindow, hide, toggleControl)
 	else
 		DM.ApplyGenericControls(dmWindow, hide)
+	end
+	if hide and not expanded then
+		toggleControl(dmWindow.MinimizeButton, false)
+		if dmWindow.Header then
+			toggleControl(dmWindow.Header.MinimizeButton, false)
+		end
 	end
 end
 
@@ -464,7 +577,117 @@ local function toggleCollapsedWidget(widget, hide)
 	end
 end
 
-function DM.ApplyCollapsedState(dmWindow, collapsed)
+local COMPACT_COLLAPSED_LINES = 3
+
+local function computeCompactScrollScale(dmWindow, baseScale)
+	local barHeight = (dmWindow.GetBarHeight and dmWindow:GetBarHeight()) or DAMAGE_METER_DEFAULT_BAR_HEIGHT or 25
+	local barSpacing = (dmWindow.GetBarSpacing and dmWindow:GetBarSpacing()) or DAMAGE_METER_DEFAULT_BAR_SPACING or 4
+	local neededH = COMPACT_COLLAPSED_LINES * barHeight + (COMPACT_COLLAPSED_LINES - 1) * barSpacing
+	if neededH <= 0 then
+		return baseScale
+	end
+	local db = getDB()
+	local collapsedH = min(db.collapsedHeight or 58, db.expandedHeight or 180)
+	local availH = max(32, collapsedH - 10)
+	return min(baseScale, max(0.45, (availH / neededH) * baseScale))
+end
+
+local function restoreScrollBoxScale(sb)
+	if not sb or origScrollBoxScale[sb] == nil then
+		return
+	end
+	local origScale = origScrollBoxScale[sb]
+	origScrollBoxScale[sb] = nil
+	if sb.SetScale then
+		sb:SetScale(origScale)
+	end
+end
+
+local applyScrollBoxLayout
+
+local function onScrollBoxSetPoint(self)
+	if applyingScrollBoxLayout or DM.GetManagedSlot() == nil then
+		return
+	end
+	local dmWindow = DM.GetWindow()
+	if not dmWindow then
+		return
+	end
+	local sb, bar = getDamageMeterScrollWidgets(dmWindow)
+	if self ~= sb then
+		return
+	end
+	local compact = getDB().damageMeterCompactCollapsed == true
+	if isCollapsedMode or compact then
+		applyScrollBoxLayout(dmWindow, sb, bar, isCollapsedMode, compact)
+	end
+end
+
+applyScrollBoxLayout = function(dmWindow, sb, bar, hide, compact)
+	if not dmWindow or not sb or not DM.CanModifyNow(sb) then
+		return
+	end
+	local localPlayerEntry = (dmWindow.GetLocalPlayerEntry and dmWindow:GetLocalPlayerEntry())
+		or (dmWindow.MinimizeContainer and dmWindow.MinimizeContainer.LocalPlayerEntry)
+
+	if not hookedScrollBoxAnchors[sb] and sb.SetPoint then
+		hookedScrollBoxAnchors[sb] = true
+		hooksecurefunc(sb, "SetPoint", onScrollBoxSetPoint)
+	end
+
+	if (hide or compact) and not origScrollBoxPoints[sb] and sb.GetNumPoints and sb.GetPoint then
+		local pts = {}
+		local numPoints = sb:GetNumPoints() or 0
+		for i = 1, numPoints do
+			pts[i] = { sb:GetPoint(i) }
+		end
+		origScrollBoxPoints[sb] = pts
+	end
+
+	local scale = (sb.GetScale and sb:GetScale()) or 1
+	if compact and sb.SetScale then
+		if origScrollBoxScale[sb] == nil then
+			origScrollBoxScale[sb] = scale
+		end
+		scale = computeCompactScrollScale(dmWindow, origScrollBoxScale[sb])
+		sb:SetScale(scale)
+		if localPlayerEntry and localPlayerEntry.SetScale then
+			if origScrollBoxScale[localPlayerEntry] == nil then
+				origScrollBoxScale[localPlayerEntry] = (localPlayerEntry.GetScale and localPlayerEntry:GetScale()) or 1
+			end
+			localPlayerEntry:SetScale(scale)
+		end
+	else
+		restoreScrollBoxScale(sb)
+		restoreScrollBoxScale(localPlayerEntry)
+		scale = (sb.GetScale and sb:GetScale()) or 1
+	end
+
+	if not (sb.ClearAllPoints and sb.SetPoint) then
+		return
+	end
+
+	local invScale = (scale > 0) and (1 / scale) or 1
+	applyingScrollBoxLayout = true
+	if hide then
+		sb:ClearAllPoints()
+		sb:SetPoint("TOPLEFT", dmWindow, "TOPLEFT", 2 * invScale, -4 * invScale)
+		sb:SetPoint("BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", -2 * invScale, 2 * invScale)
+	elseif compact and dmWindow.Header then
+		local rightOffset = (bar and bar.IsShown and bar:IsShown()) and -16 or -1
+		sb:ClearAllPoints()
+		sb:SetPoint("TOPLEFT", dmWindow.Header, "BOTTOMLEFT", 5 * invScale, -2 * invScale)
+		sb:SetPoint("BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", rightOffset * invScale, 6 * invScale)
+	elseif origScrollBoxPoints[sb] then
+		sb:ClearAllPoints()
+		for _, pt in ipairs(origScrollBoxPoints[sb]) do
+			sb:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
+		end
+	end
+	applyingScrollBoxLayout = false
+end
+
+function DM.ApplyCollapsedState(dmWindow, collapsed, forceRestore)
 	isCollapsedMode = collapsed and true or false
 	if not dmWindow then
 		return
@@ -485,25 +708,14 @@ function DM.ApplyCollapsedState(dmWindow, collapsed)
 		toggleCollapsedWidget(dmWindow.Header.SessionTimer, hide)
 	end
 
-	if sb and DM.CanModifyNow(sb) and sb.ClearAllPoints and sb.SetPoint then
-		if hide then
-			if not origScrollBoxPoints[sb] and sb.GetNumPoints and sb.GetPoint then
-				local pts = {}
-				local numPoints = sb:GetNumPoints() or 0
-				for i = 1, numPoints do
-					pts[i] = { sb:GetPoint(i) }
-				end
-				origScrollBoxPoints[sb] = pts
-			end
-			sb:ClearAllPoints()
-			sb:SetPoint("TOPLEFT", dmWindow, "TOPLEFT", 2, -4)
-			sb:SetPoint("BOTTOMRIGHT", dmWindow, "BOTTOMRIGHT", -2, 2)
-		elseif origScrollBoxPoints[sb] then
-			sb:ClearAllPoints()
-			for _, pt in ipairs(origScrollBoxPoints[sb]) do
-				sb:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
-			end
-		end
+	local compact = (not forceRestore) and DM.GetManagedSlot() ~= nil and getDB().damageMeterCompactCollapsed == true
+	if sb and DM.CanModifyNow(sb) then
+		applyScrollBoxLayout(dmWindow, sb, bar, hide, compact)
+	else
+		local localPlayerEntry = (dmWindow.GetLocalPlayerEntry and dmWindow:GetLocalPlayerEntry())
+			or (dmWindow.MinimizeContainer and dmWindow.MinimizeContainer.LocalPlayerEntry)
+		restoreScrollBoxScale(sb)
+		restoreScrollBoxScale(localPlayerEntry)
 	end
 end
 
@@ -640,7 +852,7 @@ local function restoreManagedWindow(dmWindow, provider, sharedSlotHidden)
 	if sharedSlotHidden then
 		sharedSlotHidden[dmWindow] = nil
 	end
-	DM.ApplyCollapsedState(dmWindow, false)
+	DM.ApplyCollapsedState(dmWindow, false, true)
 	DM.ApplyHeaderStyle(dmWindow, false)
 	DM.ApplyBackground(dmWindow, false, provider)
 	DM.ApplyControls(dmWindow, false, provider)
