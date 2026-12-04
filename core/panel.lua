@@ -56,6 +56,8 @@ local animElapsed = 0
 local animStartHeight = ns.DEFAULTS.collapsedHeight
 local animTargetHeight = ns.DEFAULTS.collapsedHeight
 local animDuration = 0.35
+local animScaleRatio = 1
+local animResizeViewport = false
 
 local uiVisible = true
 local pendingLayout = false
@@ -109,6 +111,8 @@ local leftDamageMeterActive = false
 local leftHiddenChatFrame = nil
 local hookedChatMinimizeButtons = newWeakKeyTable()
 local chatMinimizeButtonOwner = newWeakKeyTable()
+local lockedChatFrames = newWeakKeyTable()
+local hookedLockedChatFrames = newWeakKeyTable()
 
 local applyViewport
 local applyEditBoxPosition
@@ -116,10 +120,6 @@ local applyChatPositions
 local applyCombatLogQuickButtons
 local applyBlizzardArtBar
 local syncSecureAttributes
-local refreshSlotTabsAppearance
-local ensureDamageMeterTab
-local styleDamageMeterTab
-local positionLeftDamageMeterTab
 
 local refreshSlotTabsAppearance = Tabs.RefreshSlotTabsAppearance
 local ensureDamageMeterTab = Tabs.EnsureDamageMeterTab
@@ -139,18 +139,21 @@ end
 
 local function onAnimationUpdate(self, elapsed)
 	if InCombatLockdown() then
+		animResizeViewport = false
 		self:SetScript("OnUpdate", nil)
 		pendingViewport = true
 		return
 	end
 	animElapsed = animElapsed + (elapsed or 0)
 	local mu = animDuration > 0 and min(1, animElapsed / animDuration) or 1
-	self:SetHeight(cosineInterpolation(animStartHeight, animTargetHeight, mu))
-	if getDB().resizeViewport and uiVisible and applyViewport then
-		applyViewport()
+	local curH = cosineInterpolation(animStartHeight, animTargetHeight, mu)
+	self:SetHeight(curH)
+	if animResizeViewport and uiVisible and WorldFrame then
+		WorldFrame:SetPoint("BOTTOMRIGHT", 0, max(0, curH - 8) * animScaleRatio)
 	end
 	if mu >= 1 then
 		self:SetScript("OnUpdate", nil)
+		animResizeViewport = false
 	end
 end
 
@@ -286,6 +289,18 @@ function addon:Toggle()
 
 	animStartHeight = self:GetHeight() or targetHeightForState(not isExpanded)
 	animElapsed = 0
+	animResizeViewport = (db.resizeViewport and uiVisible and WorldFrame ~= nil and not (WorldFrame.IsProtected and WorldFrame:IsProtected())) and true or false
+	if animResizeViewport then
+		if WorldFrame.IsUserPlaced and WorldFrame:IsUserPlaced() then
+			WorldFrame:SetUserPlaced(false)
+		end
+		local uiScale = self:GetEffectiveScale() or UIParent:GetEffectiveScale() or 1
+		local wfScale = WorldFrame:GetEffectiveScale() or 1
+		animScaleRatio = uiScale / wfScale
+		WorldFrame:ClearAllPoints()
+		WorldFrame:SetPoint("TOPLEFT", 0, 0)
+		WorldFrame:SetPoint("BOTTOMRIGHT", 0, max(0, animStartHeight - 8) * animScaleRatio)
+	end
 	self:SetScript("OnUpdate", onAnimationUpdate)
 end
 
@@ -312,6 +327,9 @@ local gradMinColor = CreateColor(0.1, 0.1, 0.1, 0)
 local gradMaxColor = CreateColor(0.25, 0.25, 0.35, 1)
 fade:SetGradient("VERTICAL", gradMinColor, gradMaxColor)
 addon.fade = fade
+if ns.XPBar and ns.XPBar.Init then
+	ns.XPBar.Init(addon)
+end
 
 local chatFramesScratch = {}
 local chatFramesSeen = {}
@@ -574,7 +592,8 @@ local function positionSlotTabs(slot)
 		return
 	end
 
-	local tabOffsetY = (anchorRef == dmWindow) and -3 or 3
+	local dmTopInset = (anchorRef == dmWindow and DM.GetTopInset) and DM.GetTopInset(dmWindow, not isExpanded) or 0
+	local tabOffsetY = (anchorRef == dmWindow) and (dmTopInset - 3) or 3
 	local prevTab = nil
 	for i = 1, #frames do
 		local t = getTabForSlotFrame(frames[i])
@@ -1062,6 +1081,182 @@ local function anchorDamageMeterSlot(dmWindow, slot, width)
 	return anchored
 end
 
+local function isChatFrameManagedByPanel(cf)
+	if not cf then
+		return false
+	end
+	if cf == ChatFrame1 then
+		return true
+	end
+	local db = getDB()
+	if cf == ChatFrame2 then
+		return db.combatLogAnchor ~= "none"
+	end
+	if cf == ChatFrame4 then
+		return db.chatFrame4Anchor ~= "none"
+	end
+	return false
+end
+
+local function onManagedChatStartMoving(self)
+	if isChatFrameManagedByPanel(self) and not InCombatLockdown() then
+		if self.StopMovingOrSizing then
+			self:StopMovingOrSizing()
+		end
+		if applyChatPositions then
+			applyChatPositions()
+		end
+	end
+end
+
+local function applyChatFrameLock(cf, lock)
+	if not cf or InCombatLockdown() then
+		return
+	end
+	local name = cf.GetName and cf:GetName()
+	local tab = name and _G[name .. "Tab"]
+	if lock then
+		lockedChatFrames[cf] = true
+		if FCF_SetLocked then
+			FCF_SetLocked(cf, true)
+		end
+		if cf.SetMovable then
+			cf:SetMovable(false)
+		end
+		if tab and tab.RegisterForDrag then
+			tab:RegisterForDrag()
+		end
+		if not hookedLockedChatFrames[cf] and cf.StartMoving then
+			hookedLockedChatFrames[cf] = true
+			hooksecurefunc(cf, "StartMoving", onManagedChatStartMoving)
+		end
+	elseif lockedChatFrames[cf] then
+		lockedChatFrames[cf] = nil
+		if cf.SetMovable then
+			cf:SetMovable(true)
+		end
+		if tab and tab.RegisterForDrag then
+			tab:RegisterForDrag("LeftButton")
+		end
+	end
+end
+
+local function applyChatPositionsBody(db)
+	local didChangeDock = false
+	if db.combatLogAnchor == "left" then
+		if ChatFrame2 and not ChatFrame2.isDocked and FCF_DockFrame then
+			forcedUndockedCombatLog = false
+			sharedSlotHidden[ChatFrame2] = nil
+			didChangeDock = true
+			FCF_DockFrame(ChatFrame2, 2, false)
+		end
+	elseif db.undockCombatLog then
+		if ChatFrame2 and ChatFrame2.isDocked and FCF_UnDockFrame then
+			FCF_UnDockFrame(ChatFrame2)
+			forcedUndockedCombatLog = true
+			didChangeDock = true
+			if FCF_CheckShowChatFrame then
+				FCF_CheckShowChatFrame(ChatFrame2)
+			else
+				ChatFrame2:Show()
+			end
+			if Blizzard_CombatLog_Update_QuickButtons then
+				Blizzard_CombatLog_Update_QuickButtons()
+			end
+			if FCF_DockUpdate then
+				FCF_DockUpdate()
+			end
+		end
+	elseif forcedUndockedCombatLog and ChatFrame2 and not ChatFrame2.isDocked and FCF_DockFrame then
+		forcedUndockedCombatLog = false
+		sharedSlotHidden[ChatFrame2] = nil
+		didChangeDock = true
+		FCF_DockFrame(ChatFrame2, 2, false)
+	end
+
+	if ChatFrame1 then
+		anchorChatFrame(ChatFrame1, "LEFT", 28, db.chatWidth)
+	end
+	if isCombatLogManagedByPanel() then
+		ensureCombatLogQuickButtonsHook()
+		local topOffset = -6
+		if isExpanded then
+			local qbf = getCombatLogQuickButtonFrame()
+			local qh = qbf and qbf.GetHeight and qbf:GetHeight()
+			if qh and qh > 0 then
+				topOffset = -6 - qh
+			end
+		end
+		if anchorChatFrameSlot(ChatFrame2, db.combatLogAnchor, db.chatWidth, topOffset) then
+			applyCombatLogQuickButtons()
+		end
+	end
+
+	if ChatFrame4 and (db.chatFrame4Anchor == "center" or db.chatFrame4Anchor == "right") then
+		if ChatFrame4.isDocked and FCF_UnDockFrame then
+			FCF_UnDockFrame(ChatFrame4)
+			forcedUndockedChatFrame4 = true
+			didChangeDock = true
+			if FCF_CheckShowChatFrame then
+				FCF_CheckShowChatFrame(ChatFrame4)
+			else
+				ChatFrame4:Show()
+			end
+			if ChatFrame4Tab then
+				if FCF_CheckShowChatFrame then
+					FCF_CheckShowChatFrame(ChatFrame4Tab)
+				else
+					ChatFrame4Tab:Show()
+				end
+			end
+			if FCF_DockUpdate then
+				FCF_DockUpdate()
+			end
+		end
+		if not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) then
+			if anchorChatFrameSlot(ChatFrame4, db.chatFrame4Anchor, db.chatWidth) then
+				if FloatingChatFrame_UpdateBackgroundAnchors then
+					FloatingChatFrame_UpdateBackgroundAnchors(ChatFrame4)
+				end
+				if FCF_SetTabPosition then
+					FCF_SetTabPosition(ChatFrame4, 0)
+				end
+			end
+		end
+	elseif ChatFrame4 and db.chatFrame4Anchor == "left" then
+		if not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) and FCF_DockFrame then
+			forcedUndockedChatFrame4 = false
+			sharedSlotHidden[ChatFrame4] = nil
+			didChangeDock = true
+			local dockFrames = GENERAL_CHAT_DOCK and FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)
+			local dockIdx = (dockFrames and (#dockFrames + 1)) or 3
+			FCF_DockFrame(ChatFrame4, dockIdx, false)
+		end
+	elseif forcedUndockedChatFrame4 and ChatFrame4 and not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) and FCF_DockFrame then
+		forcedUndockedChatFrame4 = false
+		sharedSlotHidden[ChatFrame4] = nil
+		didChangeDock = true
+		local dockFrames = GENERAL_CHAT_DOCK and FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)
+		local dockIdx = (dockFrames and (#dockFrames + 1)) or 3
+		FCF_DockFrame(ChatFrame4, dockIdx, false)
+	end
+
+	local dmSlot = getDamageMeterManagedSlot()
+	if dmSlot then
+		local dmWindow = getDamageMeterWindow()
+		if dmWindow then
+			anchorDamageMeterSlot(dmWindow, dmSlot, db.chatWidth)
+		end
+	end
+
+	applyChatFrameLock(ChatFrame1, true)
+	applyChatFrameLock(ChatFrame2, db.combatLogAnchor ~= "none")
+	applyChatFrameLock(ChatFrame4, db.chatFrame4Anchor ~= "none")
+
+	applySharedSlotState()
+	return didChangeDock
+end
+
 applyChatPositions = function()
 	if EditModeManagerFrame and EditModeManagerFrame.IsEditModeActive and EditModeManagerFrame:IsEditModeActive() then
 		return
@@ -1076,122 +1271,13 @@ applyChatPositions = function()
 
 	isApplyingLayout = true
 	local db = getDB()
-	local didChangeDock = false
-	local ok, err = pcall(function()
-		if db.combatLogAnchor == "left" then
-			if ChatFrame2 and not ChatFrame2.isDocked and FCF_DockFrame then
-				forcedUndockedCombatLog = false
-				sharedSlotHidden[ChatFrame2] = nil
-				didChangeDock = true
-				FCF_DockFrame(ChatFrame2, 2, false)
-			end
-		elseif db.undockCombatLog then
-			if ChatFrame2 and ChatFrame2.isDocked and FCF_UnDockFrame then
-				FCF_UnDockFrame(ChatFrame2)
-				forcedUndockedCombatLog = true
-				didChangeDock = true
-				if FCF_CheckShowChatFrame then
-					FCF_CheckShowChatFrame(ChatFrame2)
-				else
-					ChatFrame2:Show()
-				end
-				if Blizzard_CombatLog_Update_QuickButtons then
-					Blizzard_CombatLog_Update_QuickButtons()
-				end
-				if FCF_DockUpdate then
-					FCF_DockUpdate()
-				end
-			end
-		elseif forcedUndockedCombatLog and ChatFrame2 and not ChatFrame2.isDocked and FCF_DockFrame then
-			forcedUndockedCombatLog = false
-			sharedSlotHidden[ChatFrame2] = nil
-			didChangeDock = true
-			FCF_DockFrame(ChatFrame2, 2, false)
-		end
-
-		if ChatFrame1 then
-			anchorChatFrame(ChatFrame1, "LEFT", 28, db.chatWidth)
-		end
-		if isCombatLogManagedByPanel() then
-			ensureCombatLogQuickButtonsHook()
-			local topOffset = -6
-			if isExpanded then
-				local qbf = getCombatLogQuickButtonFrame()
-				local qh = qbf and qbf.GetHeight and qbf:GetHeight()
-				if qh and qh > 0 then
-					topOffset = -6 - qh
-				end
-			end
-			if anchorChatFrameSlot(ChatFrame2, db.combatLogAnchor, db.chatWidth, topOffset) then
-				applyCombatLogQuickButtons()
-			end
-		end
-
-		if ChatFrame4 and (db.chatFrame4Anchor == "center" or db.chatFrame4Anchor == "right") then
-			if ChatFrame4.isDocked and FCF_UnDockFrame then
-				FCF_UnDockFrame(ChatFrame4)
-				forcedUndockedChatFrame4 = true
-				didChangeDock = true
-				if FCF_CheckShowChatFrame then
-					FCF_CheckShowChatFrame(ChatFrame4)
-				else
-					ChatFrame4:Show()
-				end
-				if ChatFrame4Tab then
-					if FCF_CheckShowChatFrame then
-						FCF_CheckShowChatFrame(ChatFrame4Tab)
-					else
-						ChatFrame4Tab:Show()
-					end
-				end
-				if FCF_DockUpdate then
-					FCF_DockUpdate()
-				end
-			end
-			if not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) then
-				if anchorChatFrameSlot(ChatFrame4, db.chatFrame4Anchor, db.chatWidth) then
-					if FloatingChatFrame_UpdateBackgroundAnchors then
-						FloatingChatFrame_UpdateBackgroundAnchors(ChatFrame4)
-					end
-					if FCF_SetTabPosition then
-						FCF_SetTabPosition(ChatFrame4, 0)
-					end
-				end
-			end
-		elseif ChatFrame4 and db.chatFrame4Anchor == "left" then
-			if not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) and FCF_DockFrame then
-				forcedUndockedChatFrame4 = false
-				sharedSlotHidden[ChatFrame4] = nil
-				didChangeDock = true
-				local dockFrames = GENERAL_CHAT_DOCK and FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)
-				local dockIdx = (dockFrames and (#dockFrames + 1)) or 3
-				FCF_DockFrame(ChatFrame4, dockIdx, false)
-			end
-		elseif forcedUndockedChatFrame4 and ChatFrame4 and not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) and FCF_DockFrame then
-			forcedUndockedChatFrame4 = false
-			sharedSlotHidden[ChatFrame4] = nil
-			didChangeDock = true
-			local dockFrames = GENERAL_CHAT_DOCK and FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)
-			local dockIdx = (dockFrames and (#dockFrames + 1)) or 3
-			FCF_DockFrame(ChatFrame4, dockIdx, false)
-		end
-
-		local dmSlot = getDamageMeterManagedSlot()
-		if dmSlot then
-			local dmWindow = getDamageMeterWindow()
-			if dmWindow then
-				anchorDamageMeterSlot(dmWindow, dmSlot, db.chatWidth)
-			end
-		end
-
-		applySharedSlotState()
-	end)
+	local ok, result = pcall(applyChatPositionsBody, db)
 	isApplyingLayout = false
 	if not ok then
-		error(err)
+		error(result)
 	end
 
-	if didChangeDock then
+	if result then
 		applyChatChrome()
 		applyChatScrollbars()
 		if applyEditBoxPosition then
@@ -1699,6 +1785,9 @@ function ns.ApplySettings()
 		addon:SetHeight(targetHeightForState(isExpanded))
 	end
 	applyPanelStyle()
+	if ns.XPBar and ns.XPBar.Apply then
+		ns.XPBar.Apply()
+	end
 	applyChatChrome()
 	applyChatScrollbars()
 	applyChatPositions()
@@ -1899,6 +1988,9 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 			isExpanded = ns.db.startExpanded
 			self:SetHeight(targetHeightForState(isExpanded))
 			applyPanelStyle()
+			if ns.XPBar and ns.XPBar.Apply then
+				ns.XPBar.Apply()
+			end
 			syncSecureAttributes()
 			if C_AddOns and C_AddOns.IsAddOnLoaded then
 				if C_AddOns.IsAddOnLoaded("Blizzard_CombatLog") then
@@ -1970,6 +2062,7 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 		syncSecureAttributes()
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		if self:GetScript("OnUpdate") then
+			animResizeViewport = false
 			self:SetScript("OnUpdate", nil)
 			self:SetHeight(animTargetHeight)
 			if getDB().resizeViewport and uiVisible then

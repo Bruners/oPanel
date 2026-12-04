@@ -77,6 +77,32 @@ local DEFAULTS = {
 	tabBgAlpha = 0.5,
 	tabBgShape = "rounded_top",
 	tabBgWidth = 6,
+
+	xpBarEnabled = true,
+	xpBarFullWidth = false,
+	xpBarWidth = 800,
+	xpBarHeight = 2,
+	xpBarOffsetX = 0,
+	xpBarOffsetY = -1,
+	xpBarTexture = "Interface\\TargetingFrame\\UI-StatusBar",
+	xpBarColor = "ffa335ee",
+	xpBarAlpha = 0.95,
+	xpBarRestedColor = "ff2e7dff",
+	xpBarRestedAlpha = 0.55,
+	xpBarBgColor = "ff0a0a0f",
+	xpBarBgAlpha = 0.85,
+	xpBarBorderEnabled = false,
+	xpBarBorderColor = "ff000000",
+	xpBarBorderAlpha = 0.95,
+	xpBarBorderSize = 1,
+	xpBarShowTicks = true,
+	xpBarTickColor = "ff000000",
+	xpBarTickAlpha = 0.65,
+	xpBarShowText = true,
+	xpBarFont = "default",
+	xpBarFontSize = 8,
+	xpBarTextColor = "ffffffff",
+	xpBarHideAtMaxLevel = true,
 }
 
 local ANCHOR_OPTIONS = {
@@ -90,6 +116,13 @@ local TAB_BG_SHAPE_OPTIONS = {
 	{ value = "square", label = "TAB_SHAPE_SQUARE" },
 	{ value = "rounded_top", label = "TAB_SHAPE_ROUNDED_TOP" },
 	{ value = "rounded", label = "TAB_SHAPE_ROUNDED" },
+}
+
+local BUILTIN_STATUSBARS = {
+	{ value = "Interface\\TargetingFrame\\UI-StatusBar", label = "MEDIA_BAR_BLIZZARD" },
+	{ value = "Interface\\Buttons\\WHITE8x8", label = "MEDIA_BG_WHITE8X8" },
+	{ value = "Interface\\PaperDollInfoFrame\\UI-Character-Skills-Bar", label = "MEDIA_BAR_SKILLS" },
+	{ value = "Interface\\RaidFrame\\Raid-Bar-Hp-Fill", label = "MEDIA_BAR_RAID" },
 }
 
 local BUILTIN_BACKGROUNDS = {
@@ -479,6 +512,235 @@ local STYLING_SCHEMA = {
 	},
 }
 
+local XP_BAR_SCHEMA = {
+	{ kind = "header", label = "SEC_XP_BAR" },
+	{
+		key = "xpBarEnabled",
+		kind = "checkbox",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_ENABLED",
+		tooltip = "OPT_XP_BAR_ENABLED_TOOLTIP",
+	},
+	{
+		key = "xpBarHideAtMaxLevel",
+		kind = "checkbox",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_HIDE_MAX",
+		tooltip = "OPT_XP_BAR_HIDE_MAX_TOOLTIP",
+	},
+	{
+		key = "xpBarFullWidth",
+		kind = "checkbox",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_FULL_WIDTH",
+		tooltip = "OPT_XP_BAR_FULL_WIDTH_TOOLTIP",
+	},
+	{
+		key = "xpBarWidth",
+		kind = "slider",
+		apply = "xpbar",
+		min = 120,
+		max = 1200,
+		step = 10,
+		label = "OPT_XP_BAR_WIDTH",
+		tooltip = "OPT_XP_BAR_WIDTH_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "xpBarHeight",
+		kind = "slider",
+		apply = "xpbar",
+		min = 1,
+		max = 16,
+		step = 1,
+		label = "OPT_XP_BAR_HEIGHT",
+		tooltip = "OPT_XP_BAR_HEIGHT_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "xpBarOffsetX",
+		kind = "slider",
+		apply = "xpbar",
+		min = -400,
+		max = 400,
+		step = 2,
+		label = "OPT_XP_BAR_OFFSET_X",
+		tooltip = "OPT_XP_BAR_OFFSET_X_TOOLTIP",
+		formatter = formatSignedPixels,
+	},
+	{
+		key = "xpBarOffsetY",
+		kind = "slider",
+		apply = "xpbar",
+		min = -30,
+		max = 30,
+		step = 1,
+		label = "OPT_XP_BAR_OFFSET_Y",
+		tooltip = "OPT_XP_BAR_OFFSET_Y_TOOLTIP",
+		formatter = formatSignedPixels,
+	},
+	{ kind = "header", label = "SEC_XP_BAR_STYLE" },
+	{
+		key = "xpBarTexture",
+		kind = "media",
+		apply = "xpbar",
+		builtins = BUILTIN_STATUSBARS,
+		lsmTypes = { "statusbar", "background" },
+		label = "OPT_XP_BAR_TEXTURE",
+		tooltip = "OPT_XP_BAR_TEXTURE_TOOLTIP",
+	},
+	{
+		key = "xpBarColor",
+		kind = "color",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_COLOR",
+		tooltip = "OPT_XP_BAR_COLOR_TOOLTIP",
+	},
+	{
+		key = "xpBarAlpha",
+		kind = "slider",
+		apply = "xpbar",
+		min = 0.1,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_XP_BAR_ALPHA",
+		tooltip = "OPT_XP_BAR_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+	{
+		key = "xpBarRestedColor",
+		kind = "color",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_RESTED_COLOR",
+		tooltip = "OPT_XP_BAR_RESTED_COLOR_TOOLTIP",
+	},
+	{
+		key = "xpBarRestedAlpha",
+		kind = "slider",
+		apply = "xpbar",
+		min = 0.1,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_XP_BAR_RESTED_ALPHA",
+		tooltip = "OPT_XP_BAR_RESTED_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+	{
+		key = "xpBarBgColor",
+		kind = "color",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_BG_COLOR",
+		tooltip = "OPT_XP_BAR_BG_COLOR_TOOLTIP",
+	},
+	{
+		key = "xpBarBgAlpha",
+		kind = "slider",
+		apply = "xpbar",
+		min = 0,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_XP_BAR_BG_ALPHA",
+		tooltip = "OPT_XP_BAR_BG_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+	{
+		key = "xpBarBorderEnabled",
+		kind = "checkbox",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_BORDER_ENABLED",
+		tooltip = "OPT_XP_BAR_BORDER_ENABLED_TOOLTIP",
+	},
+	{
+		key = "xpBarBorderColor",
+		kind = "color",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_BORDER_COLOR",
+		tooltip = "OPT_XP_BAR_BORDER_COLOR_TOOLTIP",
+	},
+	{
+		key = "xpBarBorderAlpha",
+		kind = "slider",
+		apply = "xpbar",
+		min = 0,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_XP_BAR_BORDER_ALPHA",
+		tooltip = "OPT_XP_BAR_BORDER_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+	{
+		key = "xpBarBorderSize",
+		kind = "slider",
+		apply = "xpbar",
+		min = 1,
+		max = 6,
+		step = 1,
+		label = "OPT_XP_BAR_BORDER_SIZE",
+		tooltip = "OPT_XP_BAR_BORDER_SIZE_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "xpBarShowTicks",
+		kind = "checkbox",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_SHOW_TICKS",
+		tooltip = "OPT_XP_BAR_SHOW_TICKS_TOOLTIP",
+	},
+	{
+		key = "xpBarTickColor",
+		kind = "color",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_TICK_COLOR",
+		tooltip = "OPT_XP_BAR_TICK_COLOR_TOOLTIP",
+	},
+	{
+		key = "xpBarTickAlpha",
+		kind = "slider",
+		apply = "xpbar",
+		min = 0,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_XP_BAR_TICK_ALPHA",
+		tooltip = "OPT_XP_BAR_TICK_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+	{ kind = "header", label = "SEC_XP_BAR_TEXT" },
+	{
+		key = "xpBarShowText",
+		kind = "checkbox",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_SHOW_TEXT",
+		tooltip = "OPT_XP_BAR_SHOW_TEXT_TOOLTIP",
+	},
+	{
+		key = "xpBarFont",
+		kind = "media",
+		apply = "xpbar",
+		builtins = BUILTIN_FONTS,
+		lsmTypes = { "font" },
+		label = "OPT_XP_BAR_FONT",
+		tooltip = "OPT_XP_BAR_FONT_TOOLTIP",
+	},
+	{
+		key = "xpBarFontSize",
+		kind = "slider",
+		apply = "xpbar",
+		min = 7,
+		max = 14,
+		step = 1,
+		label = "OPT_XP_BAR_FONT_SIZE",
+		tooltip = "OPT_XP_BAR_FONT_SIZE_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "xpBarTextColor",
+		kind = "color",
+		apply = "xpbar",
+		label = "OPT_XP_BAR_TEXT_COLOR",
+		tooltip = "OPT_XP_BAR_TEXT_COLOR_TOOLTIP",
+	},
+}
+
 local DAMAGE_METER_PROVIDER_OPTIONS = {
 	{ value = "auto", label = "DM_PROVIDER_AUTO" },
 	{ value = "blizzard", label = "DM_PROVIDER_BLIZZARD" },
@@ -522,7 +784,7 @@ local DAMAGE_METER_SCHEMA = {
 	},
 }
 
-local ALL_SCHEMAS = { OPTION_SCHEMA, STYLING_SCHEMA, DAMAGE_METER_SCHEMA }
+local ALL_SCHEMAS = { OPTION_SCHEMA, STYLING_SCHEMA, XP_BAR_SCHEMA, DAMAGE_METER_SCHEMA }
 
 local KEY_APPLY_TARGET = {}
 for _, schema in ipairs(ALL_SCHEMAS) do
@@ -606,6 +868,8 @@ end
 local function applyTarget(target)
 	if target == "panel" and ns.ApplyPanelStyle then
 		ns.ApplyPanelStyle()
+	elseif target == "xpbar" and ns.XPBar and ns.XPBar.Apply then
+		ns.XPBar.Apply()
 	elseif target == "tab" and ns.ApplyTabStyle then
 		ns.ApplyTabStyle()
 	elseif ns.ApplySettings then
@@ -662,6 +926,9 @@ function ns.ClearAllStylePreviews(silent)
 	if not silent then
 		if ns.ApplyPanelStyle then
 			ns.ApplyPanelStyle()
+		end
+		if ns.XPBar and ns.XPBar.Apply then
+			ns.XPBar.Apply()
 		end
 		if ns.ApplyTabStyle then
 			ns.ApplyTabStyle()
@@ -782,6 +1049,16 @@ function ns.InitDB()
 			oPanelDB.chatFrame4Anchor = oPanelDB.anchorSecondaryChats and "center" or "none"
 		end
 		oPanelDB.anchorSecondaryChats = nil
+	end
+
+	if type(oPanelDB.xpBarStyle) == "string" then
+		if oPanelDB.xpBarBorderEnabled == nil then
+			oPanelDB.xpBarBorderEnabled = (oPanelDB.xpBarStyle == "bordered" or oPanelDB.xpBarStyle == "segmented")
+		end
+		if oPanelDB.xpBarShowTicks == nil then
+			oPanelDB.xpBarShowTicks = (oPanelDB.xpBarStyle == "segmented")
+		end
+		oPanelDB.xpBarStyle = nil
 	end
 
 	for _, schema in ipairs(ALL_SCHEMAS) do
@@ -1078,6 +1355,21 @@ function ns.RegisterSettings()
 	end
 
 	registerSchemaEntries(dmCategory, dmLayout, DAMAGE_METER_SCHEMA)
+
+	local xpCategory, xpLayout = category, layout
+	if Settings.RegisterVerticalLayoutSubcategory then
+		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_XP_BAR)
+		if subCat then
+			xpCategory = subCat
+			xpLayout = subLayout
+			ns.xpBarCategory = subCat
+		end
+	end
+	registerSchemaEntries(xpCategory, xpLayout, XP_BAR_SCHEMA)
+
+	if category.SetExpanded then
+		category:SetExpanded(true)
+	end
 
 	Settings.RegisterAddOnCategory(category)
 
