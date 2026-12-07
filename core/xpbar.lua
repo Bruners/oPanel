@@ -51,6 +51,7 @@ ns.XPBar = XPBar
 local container = nil
 local parentRef = nil
 local restedBar = nil
+local questBar = nil
 local xpBar = nil
 local bgTex = nil
 local borderOverlay = nil
@@ -60,7 +61,23 @@ local ticks = {}
 local textFrame = nil
 local textFS = nil
 local eventsRegistered = false
-local lastCurXP, lastMaxXP, lastRested, lastShowText, lastShown = nil, nil, nil, nil, nil
+local questEventsRegistered = false
+local questXPDirty = true
+local cachedQuestXP = 0
+local cachedQuestCount = 0
+local lastCurXP, lastMaxXP, lastRested, lastQuestXP, lastShowText, lastShown = nil, nil, nil, nil, nil, nil
+local textPartsScratch = {}
+local restedTextColorCode = "|cff2e7dff"
+local questTextColorCode = "|cffffd100"
+
+local function rgbToColorPrefix(r, g, b)
+	return string.format(
+		"|cff%02x%02x%02x",
+		floor((r or 1) * 255 + 0.5),
+		floor((g or 1) * 255 + 0.5),
+		floor((b or 1) * 255 + 0.5)
+	)
+end
 
 local NUM_TICKS = 9
 
@@ -71,6 +88,24 @@ local XP_EVENTS = {
 	"PLAYER_ENTERING_WORLD",
 	"ENABLE_XP_GAIN",
 	"DISABLE_XP_GAIN",
+}
+
+local QUEST_EVENTS = {
+	"QUEST_LOG_UPDATE",
+	"UNIT_QUEST_LOG_CHANGED",
+	"QUEST_ACCEPTED",
+	"QUEST_TURNED_IN",
+	"QUEST_REMOVED",
+}
+
+local QUEST_DIRTY_EVENTS = {
+	QUEST_LOG_UPDATE = true,
+	UNIT_QUEST_LOG_CHANGED = true,
+	QUEST_ACCEPTED = true,
+	QUEST_TURNED_IN = true,
+	QUEST_REMOVED = true,
+	PLAYER_ENTERING_WORLD = true,
+	PLAYER_LEVEL_UP = true,
 }
 
 local function formatNumber(n)
@@ -102,10 +137,60 @@ local function setEventsEnabled(enabled)
 		for i = 1, #XP_EVENTS do
 			pcall(container.RegisterEvent, container, XP_EVENTS[i])
 		end
-	elseif not enabled and eventsRegistered then
+	elseif not enabled and (eventsRegistered or questEventsRegistered) then
 		eventsRegistered = false
+		questEventsRegistered = false
 		container:UnregisterAllEvents()
 	end
+end
+
+local function setQuestEventsEnabled(enabled)
+	if not container then
+		return
+	end
+	if enabled and not questEventsRegistered then
+		questEventsRegistered = true
+		for i = 1, #QUEST_EVENTS do
+			pcall(container.RegisterEvent, container, QUEST_EVENTS[i])
+		end
+	elseif not enabled and questEventsRegistered then
+		questEventsRegistered = false
+		for i = 1, #QUEST_EVENTS do
+			pcall(container.UnregisterEvent, container, QUEST_EVENTS[i])
+		end
+	end
+end
+
+local function getCompletedQuestXP()
+	if not questXPDirty then
+		return cachedQuestXP, cachedQuestCount
+	end
+	local totalXP, count = 0, 0
+	if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo and GetQuestLogRewardXP then
+		local numEntries = C_QuestLog.GetNumQuestLogEntries() or 0
+		for i = 1, numEntries do
+			local info = C_QuestLog.GetInfo(i)
+			if info and not info.isHeader and not info.isHidden and not info.isTask and not info.isBounty and info.questID and info.questID > 0 then
+				local questID = info.questID
+				local isFailed = C_QuestLog.IsFailed and C_QuestLog.IsFailed(questID)
+				if not isFailed then
+					local ready = (C_QuestLog.ReadyForTurnIn and C_QuestLog.ReadyForTurnIn(questID))
+						or (C_QuestLog.IsComplete and C_QuestLog.IsComplete(questID))
+					if ready then
+						local xp = GetQuestLogRewardXP(questID) or 0
+						if xp > 0 then
+							totalXP = totalXP + xp
+							count = count + 1
+						end
+					end
+				end
+			end
+		end
+	end
+	cachedQuestXP = totalXP
+	cachedQuestCount = count
+	questXPDirty = false
+	return totalXP, count
 end
 
 local function onBarEnter(self)
@@ -119,6 +204,10 @@ local function onBarEnter(self)
 	end
 	local level = (UnitLevel and UnitLevel("player")) or 1
 	local rested = (GetXPExhaustion and GetXPExhaustion()) or 0
+	if not questEventsRegistered then
+		questXPDirty = true
+	end
+	local questXP, questCount = getCompletedQuestXP()
 	local pct = (curXP / maxXP) * 100
 	local remaining = max(0, maxXP - curXP)
 	local L = ns.L or {}
@@ -142,6 +231,20 @@ local function onBarEnter(self)
 			L.XP_TOOLTIP_RESTED or "Rested",
 			string.format("+%s (%.0f%%)", formatNumber(rested), restedPct),
 			0.85, 0.85, 0.85, 0.35, 0.65, 1
+		)
+	end
+	if questXP and questXP > 0 then
+		local questPct = (questXP / maxXP) * 100
+		local questText
+		if questCount == 1 then
+			questText = string.format(L.XP_TOOLTIP_QUEST_SINGLE or "+%s (%.1f%%, 1 quest)", formatNumber(questXP), questPct)
+		else
+			questText = string.format(L.XP_TOOLTIP_QUEST_PLURAL or "+%s (%.1f%%, %d quests)", formatNumber(questXP), questPct, questCount)
+		end
+		GameTooltip:AddDoubleLine(
+			L.XP_TOOLTIP_QUEST or "Completed Quests",
+			questText,
+			0.85, 0.85, 0.85, 1, 0.82, 0
 		)
 	end
 	GameTooltip:Show()
@@ -198,6 +301,11 @@ local function applyBarStyleVisuals(width)
 	restedBar:ClearAllPoints()
 	restedBar:SetAllPoints(container)
 
+	if questBar then
+		questBar:ClearAllPoints()
+		questBar:SetAllPoints(container)
+	end
+
 	xpBar:ClearAllPoints()
 	xpBar:SetAllPoints(container)
 
@@ -222,6 +330,57 @@ local function applyBarStyleVisuals(width)
 	end
 end
 
+local function buildXPText(level, curXP, maxXP, rested, questXP)
+	for i = #textPartsScratch, 1, -1 do
+		textPartsScratch[i] = nil
+	end
+	local L = ns.L or {}
+	local n = 0
+
+	if getStyleVal("xpBarTextLevel") == true then
+		n = n + 1
+		textPartsScratch[n] = string.format(L.XP_TEXT_LEVEL_FMT or "Lv %d", level)
+	end
+
+	local showCurMax = (getStyleVal("xpBarTextCurrentMax") ~= false)
+	local showPct = (getStyleVal("xpBarTextPercent") ~= false)
+	local pct = (curXP / maxXP) * 100
+	if showCurMax and showPct then
+		n = n + 1
+		textPartsScratch[n] = string.format("%s / %s (%.1f%%)", formatNumber(curXP), formatNumber(maxXP), pct)
+	elseif showCurMax then
+		n = n + 1
+		textPartsScratch[n] = string.format("%s / %s", formatNumber(curXP), formatNumber(maxXP))
+	elseif showPct then
+		n = n + 1
+		textPartsScratch[n] = string.format("%.1f%%", pct)
+	end
+
+	if getStyleVal("xpBarTextRemaining") == true then
+		n = n + 1
+		textPartsScratch[n] = string.format(L.XP_TEXT_REMAINING_FMT or "%s left", formatNumber(max(0, maxXP - curXP)))
+	end
+
+	if getStyleVal("xpBarTextRested") ~= false and rested and rested > 0 then
+		n = n + 1
+		textPartsScratch[n] = restedTextColorCode
+			.. string.format(L.XP_TEXT_RESTED_FMT or "R: +%s", formatNumber(rested))
+			.. "|r"
+	end
+
+	if getStyleVal("xpBarTextQuest") ~= false and questXP and questXP > 0 then
+		n = n + 1
+		textPartsScratch[n] = questTextColorCode
+			.. string.format(L.XP_TEXT_QUEST_FMT or "Q: +%s", formatNumber(questXP))
+			.. "|r"
+	end
+
+	if n == 0 then
+		return nil
+	end
+	return table.concat(textPartsScratch, " | ")
+end
+
 --- Update XP bar values and visibility from current player state.
 --- @param overrideLevel number|nil Optional level from PLAYER_LEVEL_UP
 function XPBar.Update(overrideLevel)
@@ -239,6 +398,12 @@ function XPBar.Update(overrideLevel)
 	end
 	setEventsEnabled(true)
 
+	local showQuestBar = (getStyleVal("xpBarShowQuestXP") ~= false)
+	local showText = (getStyleVal("xpBarShowText") ~= false)
+	local showTextQuest = (getStyleVal("xpBarTextQuest") ~= false)
+	local needQuestXP = showQuestBar or (showText and showTextQuest)
+	setQuestEventsEnabled(needQuestXP)
+
 	local hideAtMax = getStyleVal("xpBarHideAtMaxLevel") ~= false
 	if hideAtMax and isAtMaxOrDisabled(overrideLevel) then
 		container:Hide()
@@ -253,19 +418,31 @@ function XPBar.Update(overrideLevel)
 		curXP = 0
 	end
 	local rested = (GetXPExhaustion and GetXPExhaustion()) or 0
-	local showText = (getStyleVal("xpBarShowText") ~= false)
+	local questXP = needQuestXP and getCompletedQuestXP() or 0
 
-	if lastShown == true and curXP == lastCurXP and maxXP == lastMaxXP and rested == lastRested and showText == lastShowText then
+	if lastShown == true and curXP == lastCurXP and maxXP == lastMaxXP and rested == lastRested and questXP == lastQuestXP and showText == lastShowText then
 		return
 	end
 	lastCurXP = curXP
 	lastMaxXP = maxXP
 	lastRested = rested
+	lastQuestXP = questXP
 	lastShowText = showText
 	lastShown = true
 
 	xpBar:SetMinMaxValues(0, maxXP)
 	xpBar:SetValue(min(curXP, maxXP))
+
+	if questBar then
+		questBar:SetMinMaxValues(0, maxXP)
+		if showQuestBar and questXP > 0 then
+			questBar:SetValue(min(curXP + questXP, maxXP))
+			questBar:Show()
+		else
+			questBar:SetValue(0)
+			questBar:Hide()
+		end
+	end
 
 	restedBar:SetMinMaxValues(0, maxXP)
 	if rested and rested > 0 then
@@ -278,13 +455,14 @@ function XPBar.Update(overrideLevel)
 
 	if textFS then
 		if showText then
-			local pct = (curXP / maxXP) * 100
-			if rested and rested > 0 then
-				textFS:SetText(string.format("%s / %s (%.1f%%) +%s", formatNumber(curXP), formatNumber(maxXP), pct, formatNumber(rested)))
+			local level = overrideLevel or (UnitLevel and UnitLevel("player")) or 1
+			local text = buildXPText(level, curXP, maxXP, rested, questXP)
+			if text then
+				textFS:SetText(text)
+				textFS:Show()
 			else
-				textFS:SetText(string.format("%s / %s (%.1f%%)", formatNumber(curXP), formatNumber(maxXP), pct))
+				textFS:Hide()
 			end
-			textFS:Show()
 		else
 			textFS:Hide()
 		end
@@ -312,14 +490,17 @@ local function ensureFrames()
 	restedBar = CreateFrame("StatusBar", nil, container)
 	restedBar:SetFrameLevel(container:GetFrameLevel() + 1)
 
+	questBar = CreateFrame("StatusBar", nil, container)
+	questBar:SetFrameLevel(container:GetFrameLevel() + 2)
+
 	xpBar = CreateFrame("StatusBar", nil, container)
-	xpBar:SetFrameLevel(container:GetFrameLevel() + 2)
+	xpBar:SetFrameLevel(container:GetFrameLevel() + 3)
 
 	-- Crisp outward border overlay for bordered/segmented styles.
 	borderOverlay = CreateFrame("Frame", nil, container)
 	borderOverlay:SetPoint("TOPLEFT", container, "TOPLEFT", -1, 1)
 	borderOverlay:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", 1, -1)
-	borderOverlay:SetFrameLevel(container:GetFrameLevel() + 3)
+	borderOverlay:SetFrameLevel(container:GetFrameLevel() + 4)
 
 	local topEdge = borderOverlay:CreateTexture(nil, "OVERLAY")
 	topEdge:SetColorTexture(0, 0, 0, 0.95)
@@ -349,7 +530,7 @@ local function ensureFrames()
 
 	tickFrame = CreateFrame("Frame", nil, container)
 	tickFrame:SetAllPoints(container)
-	tickFrame:SetFrameLevel(container:GetFrameLevel() + 4)
+	tickFrame:SetFrameLevel(container:GetFrameLevel() + 5)
 	for i = 1, NUM_TICKS do
 		local t = tickFrame:CreateTexture(nil, "OVERLAY")
 		t:SetColorTexture(0, 0, 0, 0.65)
@@ -359,7 +540,7 @@ local function ensureFrames()
 
 	textFrame = CreateFrame("Frame", nil, container)
 	textFrame:SetAllPoints(container)
-	textFrame:SetFrameLevel(container:GetFrameLevel() + 5)
+	textFrame:SetFrameLevel(container:GetFrameLevel() + 6)
 
 	textFS = textFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	textFS:SetPoint("CENTER", textFrame, "CENTER", 0, 0)
@@ -369,8 +550,11 @@ local function ensureFrames()
 	textFS:Hide()
 
 	container:SetScript("OnEvent", function(_, event, arg1)
-		if event == "PLAYER_XP_UPDATE" and arg1 and arg1 ~= "player" then
+		if (event == "PLAYER_XP_UPDATE" or event == "UNIT_QUEST_LOG_CHANGED") and arg1 and arg1 ~= "player" then
 			return
+		end
+		if QUEST_DIRTY_EVENTS[event] then
+			questXPDirty = true
 		end
 		XPBar.Update(event == "PLAYER_LEVEL_UP" and arg1 or nil)
 	end)
@@ -400,7 +584,8 @@ function XPBar.Apply()
 	if not container or not xpBar or not restedBar then
 		return
 	end
-	lastCurXP, lastMaxXP, lastRested, lastShowText, lastShown = nil, nil, nil, nil, nil
+	lastCurXP, lastMaxXP, lastRested, lastQuestXP, lastShowText, lastShown = nil, nil, nil, nil, nil, nil
+	questXPDirty = true
 	local fullWidth = getStyleVal("xpBarFullWidth") == true
 	local width = max(120, min(1200, floor((getStyleVal("xpBarWidth") or 800) + 0.5)))
 	local height = max(1, min(16, floor((getStyleVal("xpBarHeight") or 2) + 0.5)))
@@ -422,6 +607,9 @@ function XPBar.Apply()
 	local tex = (type(rawTex) == "string" and rawTex ~= "") and rawTex or (ns.DEFAULTS and ns.DEFAULTS.xpBarTexture) or "Interface\\TargetingFrame\\UI-StatusBar"
 	xpBar:SetStatusBarTexture(tex)
 	restedBar:SetStatusBarTexture(tex)
+	if questBar then
+		questBar:SetStatusBarTexture(tex)
+	end
 
 	local xpR, xpG, xpB = ns.ParseHexRGB(getStyleVal("xpBarColor"), ns.DEFAULTS and ns.DEFAULTS.xpBarColor or "ffa335ee")
 	local xpA = max(0.1, getAlphaVal("xpBarAlpha", 0.95))
@@ -430,6 +618,28 @@ function XPBar.Apply()
 	local restR, restG, restB = ns.ParseHexRGB(getStyleVal("xpBarRestedColor"), ns.DEFAULTS and ns.DEFAULTS.xpBarRestedColor or "ff2e7dff")
 	local restA = max(0.1, getAlphaVal("xpBarRestedAlpha", 0.55))
 	restedBar:SetStatusBarColor(restR, restG, restB, restA)
+
+	local qR, qG, qB = ns.ParseHexRGB(getStyleVal("xpBarQuestColor"), ns.DEFAULTS and ns.DEFAULTS.xpBarQuestColor or "ffffd100")
+	if questBar then
+		local qA = max(0.1, getAlphaVal("xpBarQuestAlpha", 0.85))
+		questBar:SetStatusBarColor(qR, qG, qB, qA)
+	end
+
+	if getStyleVal("xpBarTextUseBarColors") ~= false then
+		restedTextColorCode = rgbToColorPrefix(restR, restG, restB)
+		questTextColorCode = rgbToColorPrefix(qR, qG, qB)
+	else
+		local rtR, rtG, rtB = ns.ParseHexRGB(
+			getStyleVal("xpBarRestedTextColor"),
+			ns.DEFAULTS and ns.DEFAULTS.xpBarRestedTextColor or "ff2e7dff"
+		)
+		local qtR, qtG, qtB = ns.ParseHexRGB(
+			getStyleVal("xpBarQuestTextColor"),
+			ns.DEFAULTS and ns.DEFAULTS.xpBarQuestTextColor or "ffffd100"
+		)
+		restedTextColorCode = rgbToColorPrefix(rtR, rtG, rtB)
+		questTextColorCode = rgbToColorPrefix(qtR, qtG, qtB)
+	end
 
 	if bgTex then
 		local bgR, bgG, bgB = ns.ParseHexRGB(getStyleVal("xpBarBgColor"), ns.DEFAULTS and ns.DEFAULTS.xpBarBgColor or "ff0a0a0f")
