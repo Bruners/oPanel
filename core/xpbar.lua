@@ -63,6 +63,7 @@ local textFS = nil
 local eventsRegistered = false
 local questEventsRegistered = false
 local questXPDirty = true
+local questUpdatePending = false
 local cachedQuestXP = 0
 local cachedQuestCount = 0
 local lastCurXP, lastMaxXP, lastRested, lastQuestXP, lastShowText, lastShown = nil, nil, nil, nil, nil, nil
@@ -107,6 +108,21 @@ local QUEST_DIRTY_EVENTS = {
 	PLAYER_ENTERING_WORLD = true,
 	PLAYER_LEVEL_UP = true,
 }
+
+local QUEST_COALESCE_EVENTS = {
+	QUEST_LOG_UPDATE = true,
+	UNIT_QUEST_LOG_CHANGED = true,
+	QUEST_ACCEPTED = true,
+	QUEST_TURNED_IN = true,
+	QUEST_REMOVED = true,
+}
+
+local function flushQuestXPUpdate()
+	questUpdatePending = false
+	if questXPDirty then
+		XPBar.Update()
+	end
+end
 
 local function formatNumber(n)
 	if BreakUpLargeNumbers then
@@ -555,6 +571,13 @@ local function ensureFrames()
 		end
 		if QUEST_DIRTY_EVENTS[event] then
 			questXPDirty = true
+		end
+		if QUEST_COALESCE_EVENTS[event] and C_Timer and C_Timer.After then
+			if not questUpdatePending then
+				questUpdatePending = true
+				C_Timer.After(0, flushQuestXPUpdate)
+			end
+			return
 		end
 		XPBar.Update(event == "PLAYER_LEVEL_UP" and arg1 or nil)
 	end)

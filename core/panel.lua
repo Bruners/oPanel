@@ -35,6 +35,7 @@ local cos = math.cos
 local pi = math.pi
 local min = math.min
 local max = math.max
+local floor = math.floor
 
 local function cosineInterpolation(y1, y2, mu)
 	return y1 + (y2 - y1) * (1 - cos(pi * mu)) / 2
@@ -1706,6 +1707,31 @@ end
 end
 
 local lastBorderTex, lastBorderSize
+local lastBgInset = nil
+local lastBgIsSolid = nil
+local lastBgFile, lastBgWrapH, lastBgWrapV
+local lastGradIsSolid, lastGradTex
+local currentBgInset = 0
+local bgCustomTileSize = 0
+local bgCustomTileX = false
+local bgCustomTileY = false
+local lastBgUMax, lastBgVMax = nil, nil
+
+local function updateBgCustomTexCoords(panelW, panelH)
+	if bgCustomTileSize <= 0 or (not bgCustomTileX and not bgCustomTileY) then
+		return
+	end
+	local w = max(1, (panelW or addon:GetWidth() or 1) - (currentBgInset * 2))
+	local h = max(1, (panelH or addon:GetHeight() or 1) - (currentBgInset * 2))
+	local uMax = bgCustomTileX and (w / bgCustomTileSize) or 1
+	local vMax = bgCustomTileY and (h / bgCustomTileSize) or 1
+	if lastBgUMax == uMax and lastBgVMax == vMax then
+		return
+	end
+	lastBgUMax = uMax
+	lastBgVMax = vMax
+	bg:SetTexCoord(0, uMax, 0, vMax)
+end
 
 local function applyPanelStyle()
 	local rawBgTex = getStyleVal("panelBgTexture")
@@ -1714,7 +1740,7 @@ local function applyPanelStyle()
 	local borderSize = getStyleVal("panelBorderSize") or 16
 	local hasBorder = (type(borderTex) == "string" and borderTex ~= "" and borderTex ~= "none")
 	local effectiveBorderTex = hasBorder and borderTex or "none"
-	local inset = hasBorder and max(1, math.floor(borderSize / 4)) or 0
+	local inset = hasBorder and max(1, floor(borderSize / 4)) or 0
 
 	if lastBorderTex ~= effectiveBorderTex or lastBorderSize ~= borderSize then
 		lastBorderTex = effectiveBorderTex
@@ -1731,14 +1757,81 @@ local function applyPanelStyle()
 		end
 	end
 
-	bg:ClearAllPoints()
-	bg:SetPoint("TOPLEFT", addon, "TOPLEFT", inset, -inset)
-	bg:SetPoint("BOTTOMRIGHT", addon, "BOTTOMRIGHT", -inset, inset)
+	currentBgInset = inset
+	if lastBgInset ~= inset then
+		lastBgInset = inset
+		bg:ClearAllPoints()
+		bg:SetPoint("TOPLEFT", addon, "TOPLEFT", inset, -inset)
+		bg:SetPoint("BOTTOMRIGHT", addon, "BOTTOMRIGHT", -inset, inset)
+		fade:ClearAllPoints()
+		fade:SetPoint("TOP", addon, "TOP", 0, -inset)
+		fade:SetPoint("LEFT", addon, "LEFT", inset, 0)
+		fade:SetPoint("RIGHT", addon, "RIGHT", -inset, 0)
+		fade:SetPoint("BOTTOM", addon, "BOTTOM", 0, -25)
+	end
+
 	if ns.IsSolidTexture and ns.IsSolidTexture(bgFile) then
-		bg:SetColorTexture(1, 1, 1, 1)
+		if lastBgIsSolid ~= true then
+			lastBgIsSolid = true
+			lastBgFile = nil
+			lastBgWrapH = nil
+			lastBgWrapV = nil
+			bgCustomTileSize = 0
+			bgCustomTileX = false
+			bgCustomTileY = false
+			lastBgUMax = 1
+			lastBgVMax = 1
+			bg:SetHorizTile(false)
+			bg:SetVertTile(false)
+			bg:SetColorTexture(1, 1, 1, 1)
+			bg:SetTexCoord(0, 1, 0, 1)
+		end
 	else
-		bg:SetTexture(bgFile)
-		bg:SetTexCoord(0, 1, 0, 1)
+		local bgMode = getStyleVal("panelBgMode") or "stretch"
+		local tileSize = floor((getStyleVal("panelBgTileSize") or 0) + 0.5)
+		local tileX, tileY, wrapH, wrapV = false, false, "CLAMP", "CLAMP"
+		if bgMode == "tile" then
+			tileX, tileY, wrapH, wrapV = true, true, "REPEAT", "REPEAT"
+		elseif bgMode == "tile_mirror" then
+			tileX, tileY, wrapH, wrapV = true, true, "MIRROR", "MIRROR"
+		elseif bgMode == "tile_horiz" then
+			tileX, tileY, wrapH, wrapV = true, false, "REPEAT", "CLAMP"
+		elseif bgMode == "tile_vert" then
+			tileX, tileY, wrapH, wrapV = false, true, "CLAMP", "REPEAT"
+		end
+
+		if lastBgIsSolid ~= false or lastBgFile ~= bgFile or lastBgWrapH ~= wrapH or lastBgWrapV ~= wrapV then
+			if lastBgIsSolid == false and lastBgFile == bgFile and (lastBgWrapH ~= wrapH or lastBgWrapV ~= wrapV) then
+				bg:SetTexture(nil)
+			end
+			bg:SetTexture(bgFile, wrapH, wrapV)
+			lastBgIsSolid = false
+			lastBgFile = bgFile
+			lastBgWrapH = wrapH
+			lastBgWrapV = wrapV
+			lastBgUMax = nil
+			lastBgVMax = nil
+		end
+
+		if (tileX or tileY) and tileSize > 0 then
+			bg:SetHorizTile(false)
+			bg:SetVertTile(false)
+			bgCustomTileSize = tileSize
+			bgCustomTileX = tileX
+			bgCustomTileY = tileY
+			updateBgCustomTexCoords()
+		else
+			bgCustomTileSize = 0
+			bgCustomTileX = false
+			bgCustomTileY = false
+			bg:SetHorizTile(tileX)
+			bg:SetVertTile(tileY)
+			if lastBgUMax ~= 1 or lastBgVMax ~= 1 then
+				lastBgUMax = 1
+				lastBgVMax = 1
+				bg:SetTexCoord(0, 1, 0, 1)
+			end
+		end
 	end
 	local bgR, bgG, bgB = ns.ParseHexRGB(getStyleVal("panelBgColor"), ns.DEFAULTS.panelBgColor)
 	bg:SetAlpha(1)
@@ -1749,22 +1842,24 @@ local function applyPanelStyle()
 		addon:SetBackdropBorderColor(brR, brG, brB, getStyleVal("panelBorderAlpha") or 1)
 	end
 
-	fade:ClearAllPoints()
-	fade:SetPoint("TOP", addon, "TOP", 0, -inset)
-	fade:SetPoint("LEFT", addon, "LEFT", inset, 0)
-	fade:SetPoint("RIGHT", addon, "RIGHT", -inset, 0)
-	fade:SetPoint("BOTTOM", addon, "BOTTOM", 0, -25)
-
 	if getStyleVal("panelGradientEnabled") then
 		local rawGradTex = getStyleVal("panelGradientTexture")
 		local gradTex = (type(rawGradTex) == "string" and rawGradTex ~= "") and rawGradTex or ns.DEFAULTS.panelGradientTexture
 		local topR, topG, topB = ns.ParseHexRGB(getStyleVal("panelGradientTopColor"), ns.DEFAULTS.panelGradientTopColor)
 		local botR, botG, botB = ns.ParseHexRGB(getStyleVal("panelGradientBottomColor"), ns.DEFAULTS.panelGradientBottomColor)
 		if ns.IsSolidTexture and ns.IsSolidTexture(gradTex) then
-			fade:SetColorTexture(1, 1, 1, 1)
+			if lastGradIsSolid ~= true then
+				lastGradIsSolid = true
+				lastGradTex = nil
+				fade:SetColorTexture(1, 1, 1, 1)
+			end
 		else
-			fade:SetTexture(gradTex)
-			fade:SetTexCoord(0, 1, 0, 1)
+			if lastGradIsSolid ~= false or lastGradTex ~= gradTex then
+				lastGradIsSolid = false
+				lastGradTex = gradTex
+				fade:SetTexture(gradTex)
+				fade:SetTexCoord(0, 1, 0, 1)
+			end
 		end
 		fade:SetAlpha(1)
 		fade:SetVertexColor(1, 1, 1, 1)
@@ -1779,6 +1874,15 @@ local function applyPanelStyle()
 end
 
 ns.ApplyPanelStyle = applyPanelStyle
+
+local function onPanelSizeChanged(_, width, height)
+	updateBgCustomTexCoords(width, height)
+end
+if addon:GetScript("OnSizeChanged") then
+	addon:HookScript("OnSizeChanged", onPanelSizeChanged)
+else
+	addon:SetScript("OnSizeChanged", onPanelSizeChanged)
+end
 
 function ns.ApplySettings()
 	if not InCombatLockdown() and not addon:GetScript("OnUpdate") then
@@ -2060,6 +2164,7 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 		applyViewport()
 		applyChatPositions()
 		syncSecureAttributes()
+		updateBgCustomTexCoords()
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		if self:GetScript("OnUpdate") then
 			animResizeViewport = false

@@ -52,6 +52,8 @@ local DEFAULTS = {
 	hideBlizzardArtBar = true,
 
 	panelBgTexture = "Interface\\ChatFrame\\ChatFrameBackground",
+	panelBgMode = "stretch",
+	panelBgTileSize = 0,
 	panelBgColor = "ff000000",
 	panelBgAlpha = 1.0,
 	panelBorderTexture = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -130,6 +132,14 @@ local TAB_BG_SHAPE_OPTIONS = {
 	{ value = "rounded", label = "TAB_SHAPE_ROUNDED" },
 }
 
+local PANEL_BG_MODE_OPTIONS = {
+	{ value = "stretch", label = "BG_MODE_STRETCH" },
+	{ value = "tile", label = "BG_MODE_TILE" },
+	{ value = "tile_mirror", label = "BG_MODE_TILE_MIRROR" },
+	{ value = "tile_horiz", label = "BG_MODE_TILE_HORIZ" },
+	{ value = "tile_vert", label = "BG_MODE_TILE_VERT" },
+}
+
 local BUILTIN_STATUSBARS = {
 	{ value = "Interface\\TargetingFrame\\UI-StatusBar", label = "MEDIA_BAR_BLIZZARD" },
 	{ value = "Interface\\Buttons\\WHITE8x8", label = "MEDIA_BG_WHITE8X8" },
@@ -193,6 +203,14 @@ local function formatSignedPixels(value)
 	local rounded = math.floor(value + 0.5)
 	if rounded > 0 then
 		return string.format("+%d px", rounded)
+	end
+	return string.format("%d px", rounded)
+end
+
+local function formatTileSize(value)
+	local rounded = math.floor(value + 0.5)
+	if rounded <= 0 then
+		return L.TILE_SIZE_AUTO or "Auto (Native)"
 	end
 	return string.format("%d px", rounded)
 end
@@ -316,6 +334,26 @@ local STYLING_SCHEMA = {
 		lsmTypes = { "background", "statusbar" },
 		label = "OPT_PANEL_BG_TEXTURE",
 		tooltip = "OPT_PANEL_BG_TEXTURE_TOOLTIP",
+	},
+	{
+		key = "panelBgMode",
+		kind = "dropdown",
+		apply = "panel",
+		preview = true,
+		options = PANEL_BG_MODE_OPTIONS,
+		label = "OPT_PANEL_BG_MODE",
+		tooltip = "OPT_PANEL_BG_MODE_TOOLTIP",
+	},
+	{
+		key = "panelBgTileSize",
+		kind = "slider",
+		apply = "panel",
+		min = 0,
+		max = 512,
+		step = 8,
+		label = "OPT_PANEL_BG_TILE_SIZE",
+		tooltip = "OPT_PANEL_BG_TILE_SIZE_TOOLTIP",
+		formatter = formatTileSize,
 	},
 	{
 		key = "panelBgColor",
@@ -899,12 +937,6 @@ ns.DEFAULTS = DEFAULTS
 
 local previewOverrides = {}
 
-local TEXTURE_COLOR_PAIR = {
-	panelBgTexture = "panelBgColor",
-	panelBorderTexture = "panelBorderColor",
-	tabBgTexture = "tabBgColor",
-}
-
 local hexParseCache = {}
 local hexParseCacheCount = 0
 
@@ -940,11 +972,6 @@ local function parseHexString(hex)
 	return r, g, b, normalized
 end
 
-local function isPureBlackHex(hex)
-	local r, g, b = parseHexString(hex)
-	return r == 0 and g == 0 and b == 0
-end
-
 function ns.IsSolidTexture(path)
 	if type(path) ~= "string" or path == "" then
 		return true
@@ -953,16 +980,6 @@ function ns.IsSolidTexture(path)
 	return lower == "none"
 		or lower == "interface\\chatframe\\chatframebackground"
 		or lower == "interface\\buttons\\white8x8"
-end
-
--- Pure black tint makes most image textures invisible, so swapping to one auto-lifts the tint to white.
--- The shipped default texture/color pairing is intentional (e.g. black tooltip border), so never override it;
--- otherwise "Defaults" would restore the texture and immediately whiten the restored black color.
-local function shouldLiftBlackTint(textureKey, textureValue, colorValue)
-	if textureValue == DEFAULTS[textureKey] then
-		return false
-	end
-	return not ns.IsSolidTexture(textureValue) and isPureBlackHex(colorValue)
 end
 
 local function applyTarget(target)
@@ -986,31 +1003,18 @@ function ns.GetStyleValue(key)
 end
 
 function ns.SetStylePreview(key, value)
-	local colorKey = TEXTURE_COLOR_PAIR[key]
-	local colorPreview = nil
-	if colorKey and shouldLiftBlackTint(key, value, (ns.db or DEFAULTS)[colorKey]) then
-		colorPreview = "ffffffff"
-	end
-	if previewOverrides[key] == value and (not colorKey or previewOverrides[colorKey] == colorPreview) then
+	if previewOverrides[key] == value then
 		return
 	end
 	previewOverrides[key] = value
-	if colorKey then
-		previewOverrides[colorKey] = colorPreview
-	end
 	applyTarget(KEY_APPLY_TARGET[key])
 end
 
 function ns.ClearStylePreview(key, silent)
-	local colorKey = TEXTURE_COLOR_PAIR[key]
-	local hadColor = colorKey and previewOverrides[colorKey] ~= nil
-	if previewOverrides[key] == nil and not hadColor then
+	if previewOverrides[key] == nil then
 		return
 	end
 	previewOverrides[key] = nil
-	if colorKey then
-		previewOverrides[colorKey] = nil
-	end
 	if not silent then
 		applyTarget(KEY_APPLY_TARGET[key])
 	end
@@ -1241,16 +1245,6 @@ function ns.RegisterSettings()
 	local function makeOnSettingChanged(settingKey, target)
 		return function()
 			previewOverrides[settingKey] = nil
-			local colorKey = TEXTURE_COLOR_PAIR[settingKey]
-			if colorKey then
-				previewOverrides[colorKey] = nil
-				if oPanelDB and shouldLiftBlackTint(settingKey, oPanelDB[settingKey], oPanelDB[colorKey]) then
-					oPanelDB[colorKey] = "ffffffff"
-					if Settings and Settings.NotifyUpdate then
-						Settings.NotifyUpdate("OPANEL_" .. colorKey)
-					end
-				end
-			end
 			applyTarget(target)
 		end
 	end
