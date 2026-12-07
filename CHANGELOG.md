@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.0.3
+### Added
+- **Experience Bar — Completed Quest XP & Text Options**:
+  - Added a completed quest XP bar overlay (**Show Completed Quest XP**, **Quest XP Color**, **Quest XP Opacity**) and hover tooltip count/XP summary for quests ready to turn in.
+  - Added individual toggles for XP bar text segments (**Include Level**, **Include Current / Max XP**, **Include Percentage**, **Include Remaining XP**, **Include Rested XP**, **Include Completed Quest XP**).
+  - Added color options for rested and completed quest XP text (**Match Rested & Quest Bar Colors** enabled by default, plus custom **Rested Text Color** and **Quest Text Color** pickers).
+- **Panel Background Fill & Tiling (`Options -> AddOns -> oPanel -> Styling`)**:
+  - Added **Background Fill Mode** (`Stretch`, `Tile (Repeat)`, `Tile (Mirrored)`, `Tile Horizontal`, `Tile Vertical`) with live hover preview and **Background Tile Size** (`Auto (Native)` or `8–512 px`).
+
+### Changed & Optimized
+- Reordered **Background Color** right before **Background Texture** in Panel Styling and stopped texture changes from automatically overwriting pure black colors to white.
+- Cached panel background/gradient texture state, border inset anchoring, and custom tile UV coordinates in `core/panel.lua` to avoid redundant updates while adjusting styling controls.
+- Coalesced bursty quest-log events in `core/xpbar.lua` with `C_Timer.After(0, ...)` so completed quest XP is scanned once per frame.
+
+### Fixed
+- Fixed the game viewport (`WorldFrame`) not scrolling with oPanel during animated expand/collapse transitions.
+- Fixed `Bindings.xml` so **oPanel: Toggle Panel** appears cleanly under **Keybindings → AddOns** (`category="ADDONS"`) without a bogus `HEADER_OPANEL` row under **Other**.
+
 ## v2.0.2
 ### Added
 - **Experience Bar (`Options -> AddOns -> oPanel -> Experience Bar`)**:
