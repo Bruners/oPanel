@@ -1,5 +1,5 @@
 <Bindings>
-	<Binding name="OPANEL_TOGGLE" description="Toggle" header="OPANEL">
+	<Binding name="OPANEL_TOGGLE" description="Toggle oPanel" category="ADDONS">
 		if oPanel and oPanel.Toggle then
 			oPanel:Toggle()
 		end

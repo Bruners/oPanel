@@ -290,7 +290,7 @@ function addon:Toggle()
 
 	animStartHeight = self:GetHeight() or targetHeightForState(not isExpanded)
 	animElapsed = 0
-	animResizeViewport = (db.resizeViewport and uiVisible and WorldFrame ~= nil and not (WorldFrame.IsProtected and WorldFrame:IsProtected())) and true or false
+	animResizeViewport = (db.resizeViewport and uiVisible and WorldFrame ~= nil and not (InCombatLockdown() and WorldFrame.IsProtected and WorldFrame:IsProtected())) and true or false
 	if animResizeViewport then
 		if WorldFrame.IsUserPlaced and WorldFrame:IsUserPlaced() then
 			WorldFrame:SetUserPlaced(false)

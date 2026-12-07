@@ -327,6 +327,13 @@ local OPTION_SCHEMA = {
 local STYLING_SCHEMA = {
 	{ kind = "header", label = "SEC_PANEL_STYLE" },
 	{
+		key = "panelBgColor",
+		kind = "color",
+		apply = "panel",
+		label = "OPT_PANEL_BG_COLOR",
+		tooltip = "OPT_PANEL_BG_COLOR_TOOLTIP",
+	},
+	{
 		key = "panelBgTexture",
 		kind = "media",
 		apply = "panel",
@@ -354,13 +361,6 @@ local STYLING_SCHEMA = {
 		label = "OPT_PANEL_BG_TILE_SIZE",
 		tooltip = "OPT_PANEL_BG_TILE_SIZE_TOOLTIP",
 		formatter = formatTileSize,
-	},
-	{
-		key = "panelBgColor",
-		kind = "color",
-		apply = "panel",
-		label = "OPT_PANEL_BG_COLOR",
-		tooltip = "OPT_PANEL_BG_COLOR_TOOLTIP",
 	},
 	{
 		key = "panelBgAlpha",

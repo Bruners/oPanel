@@ -32,8 +32,7 @@ local _, ns = ...
 
 local L = {
 	ADDON_NAME = "oPanel",
-	BINDING_HEADER = "oPanel",
-	BINDING_TOGGLE = "Toggle Panel",
+	BINDING_TOGGLE = "oPanel: Toggle Panel",
 
 	SEC_GENERAL = "Panel & Layout",
 	SEC_CHAT = "Chat & Tabs",
