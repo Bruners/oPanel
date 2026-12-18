@@ -36,6 +36,10 @@ local DEFAULTS = {
 	expandedHeight = 180,
 	animationDuration = 0.35,
 	chatWidth = 460,
+	left2Width = 240,
+	centerWidth = 460,
+	right2Width = 240,
+	rightWidth = 460,
 	resizeViewport = true,
 	hideChatChrome = true,
 	hideChatScrollbars = true,
@@ -44,6 +48,8 @@ local DEFAULTS = {
 	chatFrame4Anchor = "left",
 	damageMeterProvider = "auto",
 	damageMeterAnchor = "none",
+	secondaryMeterProvider = "auto",
+	secondaryMeterAnchor = "none",
 	hideDamageMeterBackground = true,
 	damageMeterCompactCollapsed = false,
 	damageMeterHeaderColor = "ffa335ee",
@@ -79,6 +85,11 @@ local DEFAULTS = {
 	tabBgAlpha = 0.5,
 	tabBgShape = "rounded_top",
 	tabBgWidth = 6,
+	soloTabMode = "show",
+	tabVisMeter1 = "auto",
+	tabVisMeter2 = "auto",
+	tabVisCombatLog = "auto",
+	tabVisChatFrame4 = "auto",
 
 	xpBarEnabled = true,
 	xpBarFullWidth = false,
@@ -117,19 +128,82 @@ local DEFAULTS = {
 	xpBarRestedTextColor = "ff2e7dff",
 	xpBarQuestTextColor = "ffffd100",
 	xpBarHideAtMaxLevel = true,
+
+	ldbEnabled = false,
+	ldbSpan = "center",
+	ldbRaisePanel = true,
+	ldbHeight = 14,
+	ldbFont = "default",
+	ldbFontSize = 9,
+	ldbTextColor = "ffe6e6e6",
+	ldbShowIcons = true,
+	ldbShowLabels = false,
+	ldbGoldFormat = "coins",
+	ldbShowBg = false,
+	ldbBgColor = "ff000000",
+	ldbBgAlpha = 0.35,
+	ldbSlot1 = "",
+	ldbSlot2 = "",
+	ldbSlot3 = "",
+	ldbSlot4 = "",
+	ldbSlot5 = "",
+	ldbSlot6 = "",
+	ldbSlot1Display = "default",
+	ldbSlot2Display = "default",
+	ldbSlot3Display = "default",
+	ldbSlot4Display = "default",
+	ldbSlot5Display = "default",
+	ldbSlot6Display = "default",
 }
 
 local ANCHOR_OPTIONS = {
 	{ value = "none", label = "ANCHOR_NONE" },
 	{ value = "left", label = "ANCHOR_LEFT" },
+	{ value = "left2", label = "ANCHOR_LEFT2" },
 	{ value = "center", label = "ANCHOR_CENTER" },
+	{ value = "right2", label = "ANCHOR_RIGHT2" },
 	{ value = "right", label = "ANCHOR_RIGHT" },
+}
+
+local LDB_SPAN_OPTIONS = {
+	{ value = "center", label = "LDB_SPAN_CENTER" },
+	{ value = "full", label = "LDB_SPAN_FULL" },
+	{ value = "left_center", label = "LDB_SPAN_LEFT_CENTER" },
+	{ value = "center_right", label = "LDB_SPAN_CENTER_RIGHT" },
+	{ value = "left", label = "LDB_SPAN_LEFT" },
+	{ value = "right", label = "LDB_SPAN_RIGHT" },
+}
+
+local LDB_GOLD_FORMAT_OPTIONS = {
+	{ value = "coins", label = "LDB_GOLD_FMT_COINS" },
+	{ value = "decimal_gold", label = "LDB_GOLD_FMT_DECIMAL_GOLD" },
+	{ value = "decimal_g", label = "LDB_GOLD_FMT_DECIMAL_G" },
+}
+
+local LDB_SLOT_DISPLAY_OPTIONS = {
+	{ value = "default", label = "LDB_DISPLAY_DEFAULT" },
+	{ value = "icon_only", label = "LDB_DISPLAY_ICON_ONLY" },
+	{ value = "icon_text", label = "LDB_DISPLAY_ICON_TEXT" },
+	{ value = "icon_label", label = "LDB_DISPLAY_ICON_LABEL" },
+	{ value = "text_only", label = "LDB_DISPLAY_TEXT_ONLY" },
 }
 
 local TAB_BG_SHAPE_OPTIONS = {
 	{ value = "square", label = "TAB_SHAPE_SQUARE" },
 	{ value = "rounded_top", label = "TAB_SHAPE_ROUNDED_TOP" },
 	{ value = "rounded", label = "TAB_SHAPE_ROUNDED" },
+}
+
+local SOLO_TAB_MODE_OPTIONS = {
+	{ value = "show", label = "SOLO_TAB_SHOW" },
+	{ value = "hide", label = "SOLO_TAB_HIDE" },
+	{ value = "group", label = "SOLO_TAB_GROUP" },
+}
+
+local TAB_VIS_MODE_OPTIONS = {
+	{ value = "auto", label = "TAB_VIS_AUTO" },
+	{ value = "show", label = "TAB_VIS_SHOW" },
+	{ value = "hide", label = "TAB_VIS_HIDE" },
 }
 
 local PANEL_BG_MODE_OPTIONS = {
@@ -274,14 +348,55 @@ local OPTION_SCHEMA = {
 		label = "OPT_FANE_TABS",
 		tooltip = "OPT_FANE_TABS_TOOLTIP",
 	},
+	{ kind = "header", label = "SEC_SLOT_WIDTHS" },
 	{
 		key = "chatWidth",
 		kind = "slider",
-		min = 250,
+		min = 140,
 		max = 900,
 		step = 10,
 		label = "OPT_CHAT_WIDTH",
 		tooltip = "OPT_CHAT_WIDTH_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "left2Width",
+		kind = "slider",
+		min = 140,
+		max = 900,
+		step = 10,
+		label = "OPT_LEFT2_WIDTH",
+		tooltip = "OPT_LEFT2_WIDTH_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "centerWidth",
+		kind = "slider",
+		min = 140,
+		max = 900,
+		step = 10,
+		label = "OPT_CENTER_WIDTH",
+		tooltip = "OPT_CENTER_WIDTH_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "right2Width",
+		kind = "slider",
+		min = 140,
+		max = 900,
+		step = 10,
+		label = "OPT_RIGHT2_WIDTH",
+		tooltip = "OPT_RIGHT2_WIDTH_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "rightWidth",
+		kind = "slider",
+		min = 140,
+		max = 900,
+		step = 10,
+		label = "OPT_RIGHT_WIDTH",
+		tooltip = "OPT_RIGHT_WIDTH_TOOLTIP",
 		formatter = formatPixels,
 	},
 	{
@@ -559,6 +674,14 @@ local STYLING_SCHEMA = {
 		label = "OPT_TAB_BG_ALPHA",
 		tooltip = "OPT_TAB_BG_ALPHA_TOOLTIP",
 		formatter = formatPercent,
+	},
+	{ kind = "header", label = "SEC_TAB_VISIBILITY" },
+	{
+		key = "soloTabMode",
+		kind = "dropdown",
+		options = SOLO_TAB_MODE_OPTIONS,
+		label = "OPT_SOLO_TAB_MODE",
+		tooltip = "OPT_SOLO_TAB_MODE_TOOLTIP",
 	},
 }
 
@@ -887,6 +1010,16 @@ local DAMAGE_METER_PROVIDER_OPTIONS = {
 	{ value = "recount", label = "DM_PROVIDER_RECOUNT" },
 }
 
+local SECONDARY_METER_PROVIDER_OPTIONS = {
+	{ value = "auto", label = "DM_PROVIDER_AUTO" },
+	{ value = "blizzard2", label = "DM_PROVIDER_BLIZZARD2" },
+	{ value = "details2", label = "DM_PROVIDER_DETAILS2" },
+	{ value = "skada2", label = "DM_PROVIDER_SKADA2" },
+	{ value = "threatclassic2", label = "DM_PROVIDER_THREATCLASSIC2" },
+	{ value = "omen", label = "DM_PROVIDER_OMEN" },
+	{ value = "tinythreat", label = "DM_PROVIDER_TINYTHREAT" },
+}
+
 local DAMAGE_METER_SCHEMA = {
 	{
 		key = "damageMeterProvider",
@@ -901,6 +1034,21 @@ local DAMAGE_METER_SCHEMA = {
 		options = ANCHOR_OPTIONS,
 		label = "OPT_DAMAGE_METER_ANCHOR",
 		tooltip = "OPT_DAMAGE_METER_ANCHOR_TOOLTIP",
+	},
+	{ kind = "header", label = "SEC_SECONDARY_METER" },
+	{
+		key = "secondaryMeterProvider",
+		kind = "dropdown",
+		options = SECONDARY_METER_PROVIDER_OPTIONS,
+		label = "OPT_SECONDARY_METER_PROVIDER",
+		tooltip = "OPT_SECONDARY_METER_PROVIDER_TOOLTIP",
+	},
+	{
+		key = "secondaryMeterAnchor",
+		kind = "dropdown",
+		options = ANCHOR_OPTIONS,
+		label = "OPT_SECONDARY_METER_ANCHOR",
+		tooltip = "OPT_SECONDARY_METER_ANCHOR_TOOLTIP",
 	},
 	{
 		key = "hideDamageMeterBackground",
@@ -922,7 +1070,122 @@ local DAMAGE_METER_SCHEMA = {
 	},
 }
 
-local ALL_SCHEMAS = { OPTION_SCHEMA, STYLING_SCHEMA, XP_BAR_SCHEMA, DAMAGE_METER_SCHEMA }
+local LDB_SCHEMA = {
+	{
+		key = "ldbEnabled",
+		kind = "checkbox",
+		label = "OPT_LDB_ENABLED",
+		tooltip = "OPT_LDB_ENABLED_TOOLTIP",
+	},
+	{
+		key = "ldbSpan",
+		kind = "dropdown",
+		options = LDB_SPAN_OPTIONS,
+		label = "OPT_LDB_SPAN",
+		tooltip = "OPT_LDB_SPAN_TOOLTIP",
+	},
+	{
+		key = "ldbRaisePanel",
+		kind = "checkbox",
+		label = "OPT_LDB_RAISE_PANEL",
+		tooltip = "OPT_LDB_RAISE_PANEL_TOOLTIP",
+	},
+	{
+		key = "ldbHeight",
+		kind = "slider",
+		min = 6,
+		max = 32,
+		step = 1,
+		label = "OPT_LDB_HEIGHT",
+		tooltip = "OPT_LDB_HEIGHT_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{ kind = "header", label = "SEC_LDB_SLOTS" },
+	{ key = "ldbSlot1", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_1", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
+	{ key = "ldbSlot2", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_2", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
+	{ key = "ldbSlot3", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_3", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
+	{ key = "ldbSlot4", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_4", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
+	{ key = "ldbSlot5", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_5", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
+	{ key = "ldbSlot6", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_6", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
+	{ kind = "header", label = "SEC_LDB_STYLE" },
+	{
+		key = "ldbFont",
+		kind = "media",
+		apply = "ldb",
+		builtins = BUILTIN_FONTS,
+		lsmTypes = { "font" },
+		label = "OPT_LDB_FONT",
+		tooltip = "OPT_LDB_FONT_TOOLTIP",
+	},
+	{
+		key = "ldbFontSize",
+		kind = "slider",
+		apply = "ldb",
+		min = 6,
+		max = 16,
+		step = 1,
+		label = "OPT_LDB_FONT_SIZE",
+		tooltip = "OPT_LDB_FONT_SIZE_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "ldbTextColor",
+		kind = "color",
+		apply = "ldb",
+		label = "OPT_LDB_TEXT_COLOR",
+		tooltip = "OPT_LDB_TEXT_COLOR_TOOLTIP",
+	},
+	{
+		key = "ldbShowIcons",
+		kind = "checkbox",
+		apply = "ldb",
+		label = "OPT_LDB_SHOW_ICONS",
+		tooltip = "OPT_LDB_SHOW_ICONS_TOOLTIP",
+	},
+	{
+		key = "ldbShowLabels",
+		kind = "checkbox",
+		apply = "ldb",
+		label = "OPT_LDB_SHOW_LABELS",
+		tooltip = "OPT_LDB_SHOW_LABELS_TOOLTIP",
+	},
+	{
+		key = "ldbGoldFormat",
+		kind = "dropdown",
+		apply = "ldb",
+		preview = true,
+		options = LDB_GOLD_FORMAT_OPTIONS,
+		label = "OPT_LDB_GOLD_FORMAT",
+		tooltip = "OPT_LDB_GOLD_FORMAT_TOOLTIP",
+	},
+	{
+		key = "ldbShowBg",
+		kind = "checkbox",
+		apply = "ldb",
+		label = "OPT_LDB_SHOW_BG",
+		tooltip = "OPT_LDB_SHOW_BG_TOOLTIP",
+	},
+	{
+		key = "ldbBgColor",
+		kind = "color",
+		apply = "ldb",
+		label = "OPT_LDB_BG_COLOR",
+		tooltip = "OPT_LDB_BG_COLOR_TOOLTIP",
+	},
+	{
+		key = "ldbBgAlpha",
+		kind = "slider",
+		apply = "ldb",
+		min = 0,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_LDB_BG_ALPHA",
+		tooltip = "OPT_LDB_BG_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+}
+
+local ALL_SCHEMAS = { OPTION_SCHEMA, STYLING_SCHEMA, XP_BAR_SCHEMA, DAMAGE_METER_SCHEMA, LDB_SCHEMA }
 
 local KEY_APPLY_TARGET = {}
 for _, schema in ipairs(ALL_SCHEMAS) do
@@ -931,6 +1194,9 @@ for _, schema in ipairs(ALL_SCHEMAS) do
 			KEY_APPLY_TARGET[entry.key] = entry.apply
 		end
 	end
+end
+for i = 1, 6 do
+	KEY_APPLY_TARGET["ldbSlot" .. i .. "Display"] = "ldb"
 end
 
 ns.DEFAULTS = DEFAULTS
@@ -987,6 +1253,8 @@ local function applyTarget(target)
 		ns.ApplyPanelStyle()
 	elseif target == "xpbar" and ns.XPBar and ns.XPBar.Apply then
 		ns.XPBar.Apply()
+	elseif target == "ldb" and ns.LDB and ns.LDB.Apply then
+		ns.LDB.Apply()
 	elseif target == "tab" and ns.ApplyTabStyle then
 		ns.ApplyTabStyle()
 	elseif ns.ApplySettings then
@@ -1033,6 +1301,9 @@ function ns.ClearAllStylePreviews(silent)
 		end
 		if ns.XPBar and ns.XPBar.Apply then
 			ns.XPBar.Apply()
+		end
+		if ns.LDB and ns.LDB.Apply then
+			ns.LDB.Apply()
 		end
 		if ns.ApplyTabStyle then
 			ns.ApplyTabStyle()
@@ -1140,9 +1411,52 @@ local function buildMediaOptions(builtins, lsmTypes, settingKey)
 	return container:GetData()
 end
 
+local function buildLDBOptions(settingKey)
+	local container = Settings.CreateControlTextContainer()
+	local onEnter = settingKey and function(optionData)
+		if optionData and optionData.value ~= nil then
+			ns.SetStylePreview(settingKey, optionData.value)
+		end
+	end or nil
+
+	local noneOpt = container:Add("", L.MEDIA_NONE or "None")
+	if onEnter and noneOpt then
+		noneOpt.onEnter = onEnter
+	end
+
+	local seen = {}
+	local objects = (ns.LDB and ns.LDB.GetAvailableObjects) and ns.LDB.GetAvailableObjects() or {}
+	for _, item in ipairs(objects) do
+		seen[item.name] = true
+		local opt = container:Add(item.name, item.display)
+		if onEnter and opt then
+			opt.onEnter = onEnter
+		end
+	end
+
+	local currentVal = (ns.db or DEFAULTS)[settingKey]
+	if type(currentVal) == "string" and currentVal ~= "" and not seen[currentVal] then
+		local opt = container:Add(currentVal, currentVal .. (L.LDB_NOT_LOADED_SUFFIX or " (Not Loaded)"))
+		if onEnter and opt then
+			opt.onEnter = onEnter
+		end
+	end
+
+	return container:GetData()
+end
+
 function ns.InitDB()
 	if type(oPanelDB) ~= "table" then
 		oPanelDB = {}
+	end
+
+	if type(oPanelDB.chatWidth) == "number" then
+		if oPanelDB.centerWidth == nil then
+			oPanelDB.centerWidth = oPanelDB.chatWidth
+		end
+		if oPanelDB.rightWidth == nil then
+			oPanelDB.rightWidth = oPanelDB.chatWidth
+		end
 	end
 
 	if type(oPanelDB.anchorSecondaryChats) == "boolean" then
@@ -1186,6 +1500,10 @@ function ns.InitDB()
 					if type(currentVal) ~= "string" or currentVal == "" then
 						oPanelDB[key] = defaultVal
 					end
+				elseif entry.kind == "ldb" then
+					if type(currentVal) ~= "string" then
+						oPanelDB[key] = defaultVal
+					end
 				elseif entry.kind == "color" then
 					oPanelDB[key] = normalizeHexColor(currentVal, defaultVal)
 				elseif entry.kind == "checkbox" then
@@ -1194,6 +1512,13 @@ function ns.InitDB()
 					end
 				end
 			end
+		end
+	end
+
+	for i = 1, 6 do
+		local dKey = "ldbSlot" .. i .. "Display"
+		if not isValidOption(LDB_SLOT_DISPLAY_OPTIONS, oPanelDB[dKey]) then
+			oPanelDB[dKey] = DEFAULTS[dKey]
 		end
 	end
 
@@ -1213,6 +1538,12 @@ function ns.ResetDB()
 		if Settings and Settings.NotifyUpdate then
 			Settings.NotifyUpdate("OPANEL_" .. key)
 		end
+	end
+	if Settings and Settings.NotifyUpdate then
+		Settings.NotifyUpdate("OPANEL_TAB_VIS_TARGET")
+		Settings.NotifyUpdate("OPANEL_TAB_VIS_MODE")
+		Settings.NotifyUpdate("OPANEL_LDB_EDIT_SLOT")
+		Settings.NotifyUpdate("OPANEL_LDB_EDIT_SLOT_DISPLAY")
 	end
 
 	if ns.ApplySettings then
@@ -1319,7 +1650,7 @@ function ns.RegisterSettings()
 							setting:SetValueChangedCallback(onSettingChanged)
 						end
 					end
-				elseif entry.kind == "media" and Settings.CreateDropdown and Settings.CreateControlTextContainer then
+				elseif (entry.kind == "media" or entry.kind == "ldb") and Settings.CreateDropdown and Settings.CreateControlTextContainer then
 					local setting = Settings.RegisterAddOnSetting(
 						targetCategory,
 						variable,
@@ -1331,6 +1662,9 @@ function ns.RegisterSettings()
 					)
 					if setting then
 						local function getOptions()
+							if entry.kind == "ldb" then
+								return buildLDBOptions(key)
+							end
 							return buildMediaOptions(entry.builtins, entry.lsmTypes, key)
 						end
 						local initializer = Settings.CreateDropdown(targetCategory, setting, getOptions, tooltip)
@@ -1392,6 +1726,106 @@ function ns.RegisterSettings()
 		end
 	end
 	registerSchemaEntries(styleCategory, styleLayout, STYLING_SCHEMA)
+
+	if Settings.RegisterProxySetting and Settings.CreateDropdown and Settings.CreateControlTextContainer then
+		local TAB_VIS_TARGETS = {
+			{ key = "tabVisMeter1", label = "TAB_TARGET_METER1" },
+			{ key = "tabVisMeter2", label = "TAB_TARGET_METER2" },
+			{ key = "tabVisCombatLog", label = "TAB_TARGET_COMBAT_LOG" },
+			{ key = "tabVisChatFrame4", label = "TAB_TARGET_CHAT4" },
+		}
+		local TAB_VIS_LABEL_BY_VALUE = {
+			auto = "TAB_VIS_AUTO",
+			show = "TAB_VIS_SHOW",
+			hide = "TAB_VIS_HIDE",
+		}
+		local selectedTabVisTarget = 1
+
+		local function getTabVisTarget()
+			return selectedTabVisTarget
+		end
+
+		local function setTabVisTarget(value)
+			local nextIdx = tonumber(value) or 1
+			if nextIdx < 1 or nextIdx > #TAB_VIS_TARGETS then
+				nextIdx = 1
+			end
+			if nextIdx == selectedTabVisTarget then
+				return
+			end
+			selectedTabVisTarget = nextIdx
+			if Settings and Settings.NotifyUpdate then
+				Settings.NotifyUpdate("OPANEL_TAB_VIS_MODE")
+			end
+		end
+
+		local function getTabVisTargetOptions()
+			local container = Settings.CreateControlTextContainer()
+			for i = 1, #TAB_VIS_TARGETS do
+				local entry = TAB_VIS_TARGETS[i]
+				local curMode = (oPanelDB or DEFAULTS)[entry.key] or "auto"
+				local modeLabel = L[TAB_VIS_LABEL_BY_VALUE[curMode] or "TAB_VIS_AUTO"] or curMode
+				local targetName = L[entry.label] or entry.key
+				container:Add(i, string.format(L.TAB_VIS_TARGET_FMT or "%s — %s", targetName, modeLabel))
+			end
+			return container:GetData()
+		end
+
+		local tabVisTargetSetting = Settings.RegisterProxySetting(
+			styleCategory,
+			"OPANEL_TAB_VIS_TARGET",
+			Settings.VarType.Number,
+			L.OPT_TAB_VIS_TARGET,
+			1,
+			getTabVisTarget,
+			setTabVisTarget
+		)
+		if tabVisTargetSetting then
+			Settings.CreateDropdown(styleCategory, tabVisTargetSetting, getTabVisTargetOptions, L.OPT_TAB_VIS_TARGET_TOOLTIP)
+		end
+
+		local function getTabVisMode()
+			local entry = TAB_VIS_TARGETS[selectedTabVisTarget]
+			return (entry and (oPanelDB or DEFAULTS)[entry.key]) or "auto"
+		end
+
+		local function setTabVisMode(value)
+			local entry = TAB_VIS_TARGETS[selectedTabVisTarget]
+			if not entry then
+				return
+			end
+			if type(oPanelDB) == "table" then
+				oPanelDB[entry.key] = value
+			end
+			if Settings and Settings.NotifyUpdate then
+				Settings.NotifyUpdate("OPANEL_TAB_VIS_TARGET")
+			end
+			if ns.ApplySettings then
+				ns.ApplySettings()
+			end
+		end
+
+		local function getTabVisModeOptions()
+			local container = Settings.CreateControlTextContainer()
+			for _, opt in ipairs(TAB_VIS_MODE_OPTIONS) do
+				container:Add(opt.value, L[opt.label])
+			end
+			return container:GetData()
+		end
+
+		local tabVisModeSetting = Settings.RegisterProxySetting(
+			styleCategory,
+			"OPANEL_TAB_VIS_MODE",
+			Settings.VarType.String,
+			L.OPT_TAB_VIS_MODE,
+			"auto",
+			getTabVisMode,
+			setTabVisMode
+		)
+		if tabVisModeSetting then
+			Settings.CreateDropdown(styleCategory, tabVisModeSetting, getTabVisModeOptions, L.OPT_TAB_VIS_MODE_TOOLTIP)
+		end
+	end
 
 	local dmCategory, dmLayout = category, layout
 	if Settings.RegisterVerticalLayoutSubcategory then
@@ -1460,6 +1894,123 @@ function ns.RegisterSettings()
 		end
 	end
 	registerSchemaEntries(xpCategory, xpLayout, XP_BAR_SCHEMA)
+
+	local ldbCategory, ldbLayout = category, layout
+	if Settings.RegisterVerticalLayoutSubcategory then
+		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_LDB)
+		if subCat then
+			ldbCategory = subCat
+			ldbLayout = subLayout
+			ns.ldbCategory = subCat
+		end
+	end
+	registerSchemaEntries(ldbCategory, ldbLayout, LDB_SCHEMA)
+
+	if ldbLayout and ldbLayout.AddInitializer and CreateSettingsListSectionHeaderInitializer then
+		ldbLayout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L.SEC_LDB_SLOT_DISPLAY))
+	end
+
+	if Settings.RegisterProxySetting and Settings.CreateDropdown and Settings.CreateControlTextContainer then
+		local selectedLdbEditSlot = 1
+
+		local function getEditSlot()
+			return selectedLdbEditSlot
+		end
+
+		local function setEditSlot(value)
+			local nextSlot = tonumber(value) or 1
+			if nextSlot < 1 or nextSlot > 6 then
+				nextSlot = 1
+			end
+			if nextSlot == selectedLdbEditSlot then
+				return
+			end
+			ns.ClearStylePreview("ldbSlot" .. selectedLdbEditSlot .. "Display")
+			selectedLdbEditSlot = nextSlot
+			if Settings and Settings.NotifyUpdate then
+				Settings.NotifyUpdate("OPANEL_LDB_EDIT_SLOT_DISPLAY")
+			end
+		end
+
+		local function getEditSlotOptions()
+			local container = Settings.CreateControlTextContainer()
+			local displayByName = {}
+			if ns.LDB and ns.LDB.GetAvailableObjects then
+				for _, item in ipairs(ns.LDB.GetAvailableObjects()) do
+					displayByName[item.name] = item.display
+				end
+			end
+			for i = 1, 6 do
+				local rawVal = (oPanelDB or DEFAULTS)["ldbSlot" .. i]
+				local assigned = (type(rawVal) == "string" and rawVal ~= "")
+					and (displayByName[rawVal] or (rawVal .. (L.LDB_NOT_LOADED_SUFFIX or " (Not Loaded)")))
+					or (L.MEDIA_NONE or "None")
+				container:Add(i, string.format(L.LDB_EDIT_SLOT_FMT or "Slot %d — %s", i, assigned))
+			end
+			return container:GetData()
+		end
+
+		local editSlotSetting = Settings.RegisterProxySetting(
+			ldbCategory,
+			"OPANEL_LDB_EDIT_SLOT",
+			Settings.VarType.Number,
+			L.OPT_LDB_EDIT_SLOT,
+			1,
+			getEditSlot,
+			setEditSlot
+		)
+		if editSlotSetting then
+			Settings.CreateDropdown(ldbCategory, editSlotSetting, getEditSlotOptions, L.OPT_LDB_EDIT_SLOT_TOOLTIP)
+		end
+
+		local function getEditSlotDisplay()
+			local dKey = "ldbSlot" .. selectedLdbEditSlot .. "Display"
+			return (oPanelDB or DEFAULTS)[dKey] or "default"
+		end
+
+		local function setEditSlotDisplay(value)
+			local dKey = "ldbSlot" .. selectedLdbEditSlot .. "Display"
+			previewOverrides[dKey] = nil
+			if type(oPanelDB) == "table" then
+				oPanelDB[dKey] = value
+			end
+			applyTarget("ldb")
+		end
+
+		local function getEditSlotDisplayOptions()
+			local container = Settings.CreateControlTextContainer()
+			local function onEnter(optionData)
+				if optionData and optionData.value ~= nil then
+					ns.SetStylePreview("ldbSlot" .. selectedLdbEditSlot .. "Display", optionData.value)
+				end
+			end
+			for _, opt in ipairs(LDB_SLOT_DISPLAY_OPTIONS) do
+				local item = container:Add(opt.value, L[opt.label])
+				if item then
+					item.onEnter = onEnter
+				end
+			end
+			return container:GetData()
+		end
+
+		local editDisplaySetting = Settings.RegisterProxySetting(
+			ldbCategory,
+			"OPANEL_LDB_EDIT_SLOT_DISPLAY",
+			Settings.VarType.String,
+			L.OPT_LDB_EDIT_SLOT_DISPLAY,
+			"default",
+			getEditSlotDisplay,
+			setEditSlotDisplay
+		)
+		if editDisplaySetting then
+			local initializer = Settings.CreateDropdown(ldbCategory, editDisplaySetting, getEditSlotDisplayOptions, L.OPT_LDB_SLOT_DISPLAY_TOOLTIP)
+			if initializer then
+				initializer.OnHide = function()
+					ns.ClearStylePreview("ldbSlot" .. selectedLdbEditSlot .. "Display")
+				end
+			end
+		end
+	end
 
 	if category.SetExpanded then
 		category:SetExpanded(true)

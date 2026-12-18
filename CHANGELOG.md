@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.1.0
+### Added
+- **LDB Feed Bar (`Options -> AddOns -> oPanel -> LDB Feed`)**:
+  - Optional bottom LibDataBroker-1.1 feed bar (disabled by default) with 6 configurable feed slots, **Feed Bar Span** (`Center Only`, `Full Width`, `Left + Center`, `Center + Right`, `Left Only`, `Right Only`), and **Preserve Chat / Meter Height** panel-height compensation.
+  - Compact sizing down to `6 px` height/font/icon with customizable font, text color, strip background, global **Show Plugin Icons** / **Show Plugin Labels**, and per-slot display overrides (**Use Bar Defaults**, **Icon Only**, **Icon + Value**, **Icon + Label**, **Label / Text Only**) via Settings or **Shift + Right-Click**.
+  - Built-in **oPanel: Currencies**, **oPanel: Gold**, and **oPanel: Currencies & Gold** feeds tracking WoW's "Show on Backpack" currencies and character money, with selectable **Gold Format** (`Coins`, `Decimal Gold + Icon`, `Compact Decimal`).
+- **5-Slot Panel Layout & Secondary / Threat Meter**:
+  - Added inner **Left 2** and **Right 2** slots alongside **Left 1**, **Center**, and **Right 1**, each with independent pixel width sliders (`140–900 px`).
+  - Added **Secondary Meter** support (`Auto-Detect`, `Blizzard Window 2`, `Details! Window 2`, `Skada Window 2`, `ThreatClassic2`, `Omen Threat Meter`, `Details! Tiny Threat`) with automatic `Threat Meter` tab labeling and full **ThreatClassic2** docking polish (background/backdrop suppression, resize-grip hiding, drag/size locking, dynamic bar width syncing, safe clipping, and header styling).
+- **Tab Visibility & Side-Grouping (`Options -> AddOns -> oPanel -> Styling -> Tab Visibility`)**:
+  - Added **Solo Tab Behavior** (`Show Above Slot`, `Hide Solo Tabs`, `Group Inner Tabs on Side`) and per-tab solo visibility overrides (`Primary Meter`, `Secondary / Threat Meter`, `Combat Log`, `ChatFrame4`).
+  - Clicking a grouped solo inner-slot tab toggles its frame visible/hidden and dims the tab while hidden.
+
+### Changed & Optimized
+- Cached LDB button font/color/icon/anchor state, memoized gold coin icons, reused currency/slot scratch tables, and replaced `assignedSlotsByName` sub-tables with a flat 6-slot array in `core/ldb.lua`.
+- Replaced hot-hook provider-discovery scans with O(1) active-window/SavedVariables checks in `core/damagemeter.lua`, skipped unchanged ThreatClassic2 bar widths, and removed per-call scratch allocations in `core/panel.lua`.
+
+### Fixed
+- Fixed a stale `leftDamageMeterActive` reference in `core/panel.lua`'s Combat Log visibility check.
+- Fixed a `C stack overflow` recursion in `core/damagemeter.lua` when resizing a docked ThreatClassic2 slot width.
+
 ## v2.0.3
 ### Added
 - **Experience Bar — Completed Quest XP & Text Options**:

@@ -135,12 +135,30 @@ local function getAllChatTabs()
 end
 Tabs.GetAllChatTabs = getAllChatTabs
 
+local function isMeterTab(tab)
+	if not (tab and DM) then
+		return nil
+	end
+	if tab == DM.GetTab(1) then
+		return 1
+	end
+	if tab == DM.GetTab(2) then
+		return 2
+	end
+	return nil
+end
+
+local function isTabSuppressedByBridge(tab)
+	local bridge = ns.TabBridge
+	return bridge ~= nil and bridge.isTabSuppressed ~= nil and bridge.isTabSuppressed(tab) == true
+end
+
 local function isTabSelected(tab)
 	local bridge = ns.TabBridge
-	local dmTab = DM and DM.GetTab()
-	if dmTab and tab == dmTab then
+	local meterCh = isMeterTab(tab)
+	if meterCh then
 		if bridge and bridge.isDamageMeterSelected then
-			return bridge.isDamageMeterSelected()
+			return bridge.isDamageMeterSelected(meterCh)
 		end
 		return false
 	end
@@ -158,6 +176,12 @@ local function isTabSelected(tab)
 		if shared and slot then
 			return cf == bridge.getSlotSelected(slot)
 		end
+		if not shared and slot then
+			if bridge.isFrameSoloHidden and bridge.isFrameSoloHidden(cf) then
+				return false
+			end
+			return true
+		end
 	end
 	if SELECTED_CHAT_FRAME then
 		return cf == SELECTED_CHAT_FRAME
@@ -166,8 +190,7 @@ local function isTabSelected(tab)
 end
 
 local function isTabAlerting(tab)
-	local dmTab = DM and DM.GetTab()
-	if dmTab and tab == dmTab then
+	if isMeterTab(tab) then
 		return false
 	end
 	if ChatFrameUtil and ChatFrameUtil.IsTabAlerting and ChatFrameUtil.IsTabAlerting(tab) then
@@ -358,7 +381,7 @@ local function ensureTabTexHideHook(tex)
 end
 
 local function keepTabVisible(tab)
-	if not tab then
+	if not tab or isTabSuppressedByBridge(tab) then
 		return
 	end
 	if UIFrameFadeRemoveFrame then
@@ -370,7 +393,7 @@ local function keepTabVisible(tab)
 end
 
 local function onTabSetAlpha(self, alpha)
-	if not isFaneEnabled() or settingTabAlpha then
+	if not isFaneEnabled() or settingTabAlpha or isTabSuppressedByBridge(self) then
 		return
 	end
 	if alpha ~= 1 then
@@ -486,7 +509,9 @@ local function faneifyTab(tab)
 		end
 	end
 
-	keepTabVisible(tab)
+	if not isTabSuppressedByBridge(tab) then
+		keepTabVisible(tab)
+	end
 	if tab:GetID() == 2 and CombatLogQuickButtonFrame_Custom then
 		CombatLogQuickButtonFrame_Custom:SetAlpha(0.4)
 	end
@@ -495,10 +520,11 @@ local function faneifyTab(tab)
 	applyTabTextColor(tab)
 end
 
-local function onDamageMeterTabClick()
+local function onDamageMeterTabClick(self)
 	local bridge = ns.TabBridge
 	if bridge and bridge.onDamageMeterTabClick then
-		bridge.onDamageMeterTabClick()
+		local ch = (self and self.dmChannel) or isMeterTab(self) or 1
+		bridge.onDamageMeterTabClick(ch)
 	end
 end
 
@@ -514,7 +540,8 @@ local function onDamageMeterTabLeave(self)
 	if isFaneEnabled() then
 		onTabLeave(self)
 	else
-		Tabs.StyleDamageMeterTab()
+		local ch = (self and self.dmChannel) or isMeterTab(self) or 1
+		Tabs.StyleDamageMeterTab(ch)
 	end
 end
 
@@ -524,28 +551,40 @@ local function hideDamageMeterCustomBg(tab)
 	end
 end
 
-function Tabs.EnsureDamageMeterTab()
-	return DM and DM.EnsureTab(onDamageMeterTabClick, onDamageMeterTabEnter, onDamageMeterTabLeave)
+function Tabs.EnsureDamageMeterTab(channelIdx)
+	return DM and DM.EnsureTab(onDamageMeterTabClick, onDamageMeterTabEnter, onDamageMeterTabLeave, channelIdx)
 end
 
-function Tabs.PositionLeftDamageMeterTab()
-	if DM then
-		DM.PositionLeftTab(getTabForFrame)
+function Tabs.PositionLeftDamageMeterTab(channelIdx)
+	if not DM then
+		return
 	end
+	if channelIdx == nil then
+		DM.PositionLeftTab(getTabForFrame, 1)
+		DM.PositionLeftTab(getTabForFrame, 2)
+		return
+	end
+	DM.PositionLeftTab(getTabForFrame, channelIdx)
 end
 
-function Tabs.StyleDamageMeterTab()
-	if DM then
-		DM.StyleTab(isFaneEnabled, isTabSelected, applyTabTextColor, applyTabTextLayout, applyTabBackground, hideDamageMeterCustomBg)
+function Tabs.StyleDamageMeterTab(channelIdx)
+	if not DM then
+		return
 	end
+	if channelIdx == nil then
+		DM.StyleTab(isFaneEnabled, isTabSelected, applyTabTextColor, applyTabTextLayout, applyTabBackground, hideDamageMeterCustomBg, 1)
+		DM.StyleTab(isFaneEnabled, isTabSelected, applyTabTextColor, applyTabTextLayout, applyTabBackground, hideDamageMeterCustomBg, 2)
+		return
+	end
+	DM.StyleTab(isFaneEnabled, isTabSelected, applyTabTextColor, applyTabTextLayout, applyTabBackground, hideDamageMeterCustomBg, channelIdx)
 end
 
 function Tabs.RefreshSlotTabsAppearance(frames, active)
-	local dmWindow = DM and DM.GetWindow()
 	for i = 1, #frames do
 		local f = frames[i]
-		if f == dmWindow then
-			Tabs.StyleDamageMeterTab()
+		local ch = DM and DM.GetChannelForWindow and DM.GetChannelForWindow(f)
+		if ch then
+			Tabs.StyleDamageMeterTab(ch)
 		else
 			local t = getTabForFrame(f)
 			if t then
@@ -776,9 +815,13 @@ local function installTabHooks()
 					applyTabBackground(t)
 				end
 			end
-			if DM and DM.GetManagedSlot() == "left" then
-				Tabs.PositionLeftDamageMeterTab()
-				Tabs.StyleDamageMeterTab()
+			if DM then
+				for idx = 1, 2 do
+					if DM.GetManagedSlot(idx) == "left" then
+						Tabs.PositionLeftDamageMeterTab(idx)
+						Tabs.StyleDamageMeterTab(idx)
+					end
+				end
 			end
 		end)
 	end
@@ -861,13 +904,19 @@ local function resizeChatTabs(applyLayoutAfter)
 	end
 
 	Tabs.StyleDamageMeterTab()
-	if not inCombat and DM then
-		local dmSlot = DM.GetManagedSlot()
+	if not inCombat then
 		local bridge = ns.TabBridge
-		if dmSlot == "left" then
-			Tabs.PositionLeftDamageMeterTab()
-		elseif (dmSlot == "center" or dmSlot == "right") and bridge and bridge.positionSlotTabs then
-			bridge.positionSlotTabs(dmSlot)
+		if bridge and bridge.positionAllSlotTabs then
+			bridge.positionAllSlotTabs()
+		elseif DM then
+			for idx = 1, 2 do
+				local dmSlot = DM.GetManagedSlot(idx)
+				if dmSlot == "left" then
+					Tabs.PositionLeftDamageMeterTab(idx)
+				elseif dmSlot and bridge and bridge.positionSlotTabs then
+					bridge.positionSlotTabs(dmSlot)
+				end
+			end
 		end
 	end
 end
@@ -896,5 +945,8 @@ function ns.ApplyTabStyle()
 		resizeChatTabs(false)
 	else
 		Tabs.StyleDamageMeterTab()
+		if not InCombatLockdown() and ns.TabBridge and ns.TabBridge.positionAllSlotTabs then
+			ns.TabBridge.positionAllSlotTabs()
+		end
 	end
 end

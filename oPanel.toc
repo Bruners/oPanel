@@ -14,4 +14,5 @@ core\config.lua
 core\damagemeter.lua
 core\tabs.lua
 core\xpbar.lua
+core\ldb.lua
 core\panel.lua

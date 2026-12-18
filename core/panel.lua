@@ -99,8 +99,10 @@ local Tabs = ns.Tabs
 
 local redirectingCombatLogEditBox = false
 local hookedCombatLogEditBox = false
-local slotSelected = { center = nil, right = nil }
+local slotSelected = { left2 = nil, center = nil, right2 = nil, right = nil }
 local sharedSlotHidden = newWeakKeyTable()
+local soloHiddenFrames = newWeakKeyTable()
+local suppressedTabs = newWeakKeyTable()
 local hookedSharedSlotFrames = newWeakKeyTable()
 local isUpdatingSharedSlot = false
 local oPanelLoaded = false
@@ -108,7 +110,16 @@ local combatLogLoaded = false
 local damageMeterLoaded = false
 local chatWindowUpdatePending = false
 
-local leftDamageMeterActive = false
+local SLOT_GAP = 8
+local NON_LEFT_SLOTS = { "left2", "center", "right2", "right" }
+local IS_NON_LEFT_SLOT = {
+	left2 = true,
+	center = true,
+	right2 = true,
+	right = true,
+}
+
+local leftActiveMeter = nil
 local leftHiddenChatFrame = nil
 local hookedChatMinimizeButtons = newWeakKeyTable()
 local chatMinimizeButtonOwner = newWeakKeyTable()
@@ -129,13 +140,16 @@ local positionLeftDamageMeterTab = Tabs.PositionLeftDamageMeterTab
 local isFaneEnabled = Tabs.IsFaneEnabled
 local getAllChatTabs = Tabs.GetAllChatTabs
 local applyTabTextColor = Tabs.ApplyTabTextColor
+local positionAllSlotTabs
+local getLDBPanelHeightBonus
 
 local function targetHeightForState(expanded)
 	local db = getDB()
+	local bonus = getLDBPanelHeightBonus and getLDBPanelHeightBonus() or 0
 	if expanded then
-		return max(db.collapsedHeight, db.expandedHeight)
+		return max(db.collapsedHeight, db.expandedHeight) + bonus
 	end
-	return min(db.collapsedHeight, db.expandedHeight)
+	return min(db.collapsedHeight, db.expandedHeight) + bonus
 end
 
 local function onAnimationUpdate(self, elapsed)
@@ -211,8 +225,12 @@ function addon:SyncAfterSecureToggle(expanded)
 	if applyCombatLogQuickButtons then
 		applyCombatLogQuickButtons()
 	end
-	if DM and DM.GetManagedSlot() then
-		DM.ApplyCollapsedState(DM.GetWindow(), not isExpanded)
+	if DM then
+		for idx = 1, 2 do
+			if DM.GetManagedSlot(idx) then
+				DM.ApplyCollapsedState(DM.GetWindow(idx), not isExpanded, nil, idx)
+			end
+		end
 	end
 	if applyChatPositions then
 		applyChatPositions()
@@ -330,6 +348,9 @@ fade:SetGradient("VERTICAL", gradMinColor, gradMaxColor)
 addon.fade = fade
 if ns.XPBar and ns.XPBar.Init then
 	ns.XPBar.Init(addon)
+end
+if ns.LDB and ns.LDB.Init then
+	ns.LDB.Init(addon)
 end
 
 local chatFramesScratch = {}
@@ -486,14 +507,14 @@ end
 
 local function isCombatLogManagedByPanel()
 	local anchor = getDB().combatLogAnchor
-	return ChatFrame2 ~= nil and not ChatFrame2.isDocked and (anchor == "center" or anchor == "right")
+	return ChatFrame2 ~= nil and not ChatFrame2.isDocked and IS_NON_LEFT_SLOT[anchor] == true
 end
 
 local getDamageMeterWindow = DM.GetWindow
 local getDamageMeterManagedSlot = DM.GetManagedSlot
 local canModifyFrameNow = DM.CanModifyNow
 
-local slotFramesScratch = { center = {}, right = {} }
+local slotFramesScratch = { left2 = {}, center = {}, right2 = {}, right = {} }
 
 local function getSlotFrames(slot)
 	local list = slotFramesScratch[slot]
@@ -508,13 +529,76 @@ local function getSlotFrames(slot)
 	if ChatFrame4 and not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) and db.chatFrame4Anchor == slot then
 		list[#list + 1] = ChatFrame4
 	end
-	if getDamageMeterManagedSlot() == slot then
-		local dmWindow = getDamageMeterWindow()
-		if dmWindow then
-			list[#list + 1] = dmWindow
+	for idx = 1, 2 do
+		if getDamageMeterManagedSlot(idx) == slot then
+			local dmWindow = getDamageMeterWindow(idx)
+			if dmWindow then
+				list[#list + 1] = dmWindow
+			end
 		end
 	end
 	return list
+end
+
+local function isSlotOccupiedForLDB(slot)
+	if not IS_NON_LEFT_SLOT[slot] then
+		return false
+	end
+	local db = getDB()
+	if isCombatLogManagedByPanel() and db.combatLogAnchor == slot then
+		return true
+	end
+	if ChatFrame4 and not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) and db.chatFrame4Anchor == slot then
+		return true
+	end
+	for idx = 1, 2 do
+		if getDamageMeterManagedSlot(idx) == slot and getDamageMeterWindow(idx) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+local function getSlotWidth(slot)
+	local db = getDB()
+	if slot == "left" then
+		return db.chatWidth or 460
+	elseif slot == "left2" then
+		return db.left2Width or 240
+	elseif slot == "center" then
+		return db.centerWidth or db.chatWidth or 460
+	elseif slot == "right2" then
+		return db.right2Width or 240
+	elseif slot == "right" then
+		return db.rightWidth or db.chatWidth or 460
+	end
+	return db.chatWidth or 460
+end
+
+--- Return combined left and right occupied side widths so overlays like the LDB bar stay clear.
+--- @return number leftTotalWidth
+--- @return number rightTotalWidth
+function ns.GetPanelSideWidths()
+	local leftW = getSlotWidth("left") + (isSlotOccupiedForLDB("left2") and (SLOT_GAP + getSlotWidth("left2")) or 0)
+	local rightW = getSlotWidth("right") + (isSlotOccupiedForLDB("right2") and (SLOT_GAP + getSlotWidth("right2")) or 0)
+	return leftW, rightW
+end
+
+local function getLDBBottomInset(slot)
+	if ns.LDB and ns.LDB.GetSlotBottomInset then
+		return ns.LDB.GetSlotBottomInset(slot)
+	end
+	return 0
+end
+
+getLDBPanelHeightBonus = function()
+	if ns.LDB and ns.LDB.GetPanelHeightBonus then
+		return ns.LDB.GetPanelHeightBonus(
+			isSlotOccupiedForLDB("center"),
+			isSlotOccupiedForLDB("right") or isSlotOccupiedForLDB("right2")
+		)
+	end
+	return 0
 end
 
 local function getFrameNonLeftSlot(frame)
@@ -525,12 +609,13 @@ local function getFrameNonLeftSlot(frame)
 	if frame == ChatFrame2 and isCombatLogManagedByPanel() then
 		return db.combatLogAnchor
 	end
-	if frame == ChatFrame4 and not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) and (db.chatFrame4Anchor == "center" or db.chatFrame4Anchor == "right") then
+	if frame == ChatFrame4 and not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) and IS_NON_LEFT_SLOT[db.chatFrame4Anchor] then
 		return db.chatFrame4Anchor
 	end
-	if frame == getDamageMeterWindow() then
-		local dmSlot = getDamageMeterManagedSlot()
-		if dmSlot == "center" or dmSlot == "right" then
+	local dmCh = DM.GetChannelForWindow and DM.GetChannelForWindow(frame)
+	if dmCh then
+		local dmSlot = getDamageMeterManagedSlot(dmCh)
+		if dmSlot and IS_NON_LEFT_SLOT[dmSlot] then
 			return dmSlot
 		end
 	end
@@ -544,8 +629,9 @@ local function getTabForSlotFrame(frame)
 	if frame == ChatFrame4 then
 		return ChatFrame4Tab
 	end
-	if frame == getDamageMeterWindow() and ensureDamageMeterTab then
-		return ensureDamageMeterTab()
+	local dmCh = DM.GetChannelForWindow and DM.GetChannelForWindow(frame)
+	if dmCh and ensureDamageMeterTab then
+		return ensureDamageMeterTab(dmCh)
 	end
 	return nil
 end
@@ -558,7 +644,7 @@ local function isSlotTabbed(slot)
 	if #frames >= 2 then
 		return true
 	end
-	return frames[1] == getDamageMeterWindow()
+	return DM.GetChannelForWindow ~= nil and DM.GetChannelForWindow(frames[1]) ~= nil
 end
 
 local function isFrameInSharedSlot(frame)
@@ -570,48 +656,267 @@ local function isFrameInSharedSlot(frame)
 	return (frames and #frames >= 2) or false, slot
 end
 
-local function positionSlotTabs(slot)
-	local frames = getSlotFrames(slot)
-	if not frames or #frames == 0 then
-		return
-	end
-	local dmWindow = getDamageMeterWindow()
-	if #frames < 2 and frames[1] ~= dmWindow then
-		return
-	end
+local setTabSuppressed, shouldShowTabForFrame, isGroupedSoloSlot, clearSoloHiddenAndTab, positionSlotTabs
+do
+	local hookedSuppressedTabs = newWeakKeyTable()
 
-	local anchorRef = nil
-	for i = 1, #frames do
-		local f = frames[i]
-		if f == ChatFrame4 or f == dmWindow then
-			anchorRef = f
-			break
-		end
-	end
-	anchorRef = anchorRef or frames[1]
-	if not anchorRef then
-		return
-	end
-
-	local dmTopInset = (anchorRef == dmWindow and DM.GetTopInset) and DM.GetTopInset(dmWindow, not isExpanded) or 0
-	local tabOffsetY = (anchorRef == dmWindow) and (dmTopInset - 3) or 3
-	local prevTab = nil
-	for i = 1, #frames do
-		local t = getTabForSlotFrame(frames[i])
-		if t then
-			t:ClearAllPoints()
-			if not prevTab then
-				t:SetPoint("BOTTOMLEFT", anchorRef, "TOPLEFT", 0, tabOffsetY)
-			else
-				t:SetPoint("BOTTOMLEFT", prevTab, "BOTTOMRIGHT", 0, 0)
+	local function onSuppressedTabShow(self)
+		if suppressedTabs[self] then
+			if self.SetAlpha then
+				self:SetAlpha(0)
 			end
-			prevTab = t
+			if self.Hide and canModifyFrameNow(self) then
+				self:Hide()
+			end
 		end
+	end
+
+	local function onSuppressedTabSetShown(self, shown)
+		if shown and suppressedTabs[self] then
+			if self.SetAlpha then
+				self:SetAlpha(0)
+			end
+			if self.Hide and canModifyFrameNow(self) then
+				self:Hide()
+			end
+		end
+	end
+
+	setTabSuppressed = function(tab, suppress)
+		if not tab then
+			return
+		end
+		if suppress then
+			suppressedTabs[tab] = true
+			if not hookedSuppressedTabs[tab] then
+				hookedSuppressedTabs[tab] = true
+				if tab.Show then
+					hooksecurefunc(tab, "Show", onSuppressedTabShow)
+				end
+				if tab.SetShown then
+					hooksecurefunc(tab, "SetShown", onSuppressedTabSetShown)
+				end
+			end
+			if tab.SetAlpha then
+				tab:SetAlpha(0)
+			end
+			if tab.Hide and canModifyFrameNow(tab) then
+				tab:Hide()
+			end
+		elseif suppressedTabs[tab] then
+			suppressedTabs[tab] = nil
+			if tab.SetAlpha then
+				tab:SetAlpha(1)
+			end
+			if tab.Show and canModifyFrameNow(tab) then
+				tab:Show()
+			end
+		end
+	end
+
+	clearSoloHiddenAndTab = function(frame)
+		if not frame then
+			return
+		end
+		soloHiddenFrames[frame] = nil
+		setTabSuppressed(getTabForSlotFrame(frame), false)
+	end
+
+	local function getTabVisOverrideForFrame(frame)
+		local db = getDB()
+		if frame == ChatFrame2 then
+			return db.tabVisCombatLog or "auto"
+		end
+		if frame == ChatFrame4 then
+			return db.tabVisChatFrame4 or "auto"
+		end
+		local dmCh = DM.GetChannelForWindow and DM.GetChannelForWindow(frame)
+		if dmCh == 1 then
+			return db.tabVisMeter1 or "auto"
+		elseif dmCh == 2 then
+			return db.tabVisMeter2 or "auto"
+		end
+		return "auto"
+	end
+
+	shouldShowTabForFrame = function(frame, slot, isShared)
+		if isShared then
+			return true
+		end
+		local vis = getTabVisOverrideForFrame(frame)
+		if vis == "hide" then
+			return false
+		end
+		if vis == "show" then
+			return true
+		end
+		return (getDB().soloTabMode or "show") ~= "hide"
+	end
+
+	isGroupedSoloSlot = function(slot, frames)
+		if (getDB().soloTabMode or "show") ~= "group" then
+			return false
+		end
+		if slot ~= "left2" and slot ~= "right2" then
+			return false
+		end
+		if not frames or #frames ~= 1 then
+			return false
+		end
+		return shouldShowTabForFrame(frames[1], slot, false)
+	end
+
+	local function isUsableAnchorTab(tab)
+		return tab ~= nil and not suppressedTabs[tab] and tab.IsShown and tab:IsShown() and tab.GetRight ~= nil
+	end
+
+	local function getRightmostLeftTab()
+		local bestTab = nil
+		local bestRight = -1
+		if GENERAL_CHAT_DOCK then
+			local docked = (FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)) or GENERAL_CHAT_DOCK.DOCKED_CHAT_FRAMES or {}
+			for _, cf in ipairs(docked) do
+				local name = cf and cf.GetName and cf:GetName()
+				local t = name and _G[name .. "Tab"]
+				if isUsableAnchorTab(t) then
+					local r = t:GetRight()
+					if r and r > bestRight then
+						bestRight = r
+						bestTab = t
+					end
+				end
+			end
+		end
+		for idx = 1, 2 do
+			if getDamageMeterManagedSlot(idx) == "left" then
+				local t = DM.GetTab and DM.GetTab(idx)
+				if isUsableAnchorTab(t) then
+					local r = t:GetRight()
+					if r and r > bestRight then
+						bestRight = r
+						bestTab = t
+					end
+				end
+			end
+		end
+		if bestTab then
+			return bestTab
+		end
+		return isUsableAnchorTab(ChatFrame1Tab) and ChatFrame1Tab or nil
+	end
+
+	local function getRightmostSlotTab(outerSlot)
+		local frames = getSlotFrames(outerSlot)
+		if not frames then
+			return nil
+		end
+		local bestTab = nil
+		local bestRight = -1
+		for i = 1, #frames do
+			local t = getTabForSlotFrame(frames[i])
+			if isUsableAnchorTab(t) then
+				local r = t:GetRight()
+				if r and r > bestRight then
+					bestRight = r
+					bestTab = t
+				end
+			end
+		end
+		return bestTab
+	end
+
+	positionSlotTabs = function(slot)
+		local frames = getSlotFrames(slot)
+		if not frames or #frames == 0 then
+			return
+		end
+		local isShared = (#frames >= 2)
+		if isGroupedSoloSlot(slot, frames) then
+			local tab = getTabForSlotFrame(frames[1])
+			if tab and not suppressedTabs[tab] then
+				local anchorTab = (slot == "left2") and getRightmostLeftTab() or getRightmostSlotTab("right")
+				if anchorTab and anchorTab ~= tab then
+					tab:ClearAllPoints()
+					tab:SetPoint("BOTTOMLEFT", anchorTab, "BOTTOMRIGHT", 0, 0)
+					return
+				end
+			end
+		end
+
+		local firstCh = DM.GetChannelForWindow and DM.GetChannelForWindow(frames[1])
+		if not isShared and not firstCh then
+			local solo = frames[1]
+			if solo == ChatFrame2 and ChatFrame2Tab and not suppressedTabs[ChatFrame2Tab] then
+				if ChatFrame2.isDocked == false and isCombatLogManagedByPanel() then
+					if (getDB().combatLogAnchor == slot) then
+						if not isExpanded or slotSelected[slot] then
+							ChatFrame2Tab:ClearAllPoints()
+							ChatFrame2Tab:SetPoint("BOTTOMLEFT", ChatFrame2, "TOPLEFT", 0, 3)
+						elseif FCF_SetTabPosition then
+							FCF_SetTabPosition(ChatFrame2, 0)
+						end
+					end
+				end
+			elseif solo == ChatFrame4 and ChatFrame4Tab and not suppressedTabs[ChatFrame4Tab] and FCF_SetTabPosition then
+				FCF_SetTabPosition(ChatFrame4, 0)
+			end
+			return
+		end
+
+		local anchorRef = nil
+		for i = 1, #frames do
+			local f = frames[i]
+			if f == ChatFrame4 or (DM.GetChannelForWindow and DM.GetChannelForWindow(f) ~= nil) then
+				anchorRef = f
+				break
+			end
+		end
+		anchorRef = anchorRef or frames[1]
+		if not anchorRef then
+			return
+		end
+
+		local anchorCh = DM.GetChannelForWindow and DM.GetChannelForWindow(anchorRef)
+		local dmTopInset = (anchorCh and DM.GetTopInset) and DM.GetTopInset(anchorRef, not isExpanded, anchorCh) or 0
+		local tabOffsetY = anchorCh and (dmTopInset - 3) or 3
+		local prevTab = nil
+		for i = 1, #frames do
+			local t = getTabForSlotFrame(frames[i])
+			if t and not suppressedTabs[t] then
+				t:ClearAllPoints()
+				if not prevTab then
+					t:SetPoint("BOTTOMLEFT", anchorRef, "TOPLEFT", 0, tabOffsetY)
+				else
+					t:SetPoint("BOTTOMLEFT", prevTab, "BOTTOMRIGHT", 0, 0)
+				end
+				prevTab = t
+			end
+		end
+	end
+
+	positionAllSlotTabs = function()
+		if InCombatLockdown() then
+			return
+		end
+		if positionLeftDamageMeterTab then
+			for idx = 1, 2 do
+				if getDamageMeterManagedSlot(idx) == "left" then
+					positionLeftDamageMeterTab(idx)
+				end
+			end
+		end
+		positionSlotTabs("right")
+		positionSlotTabs("right2")
+		positionSlotTabs("center")
+		positionSlotTabs("left2")
 	end
 end
 
 local function isCombatLogHiddenBySlot()
-	if ChatFrame2 and ChatFrame2.isDocked and getDamageMeterManagedSlot() == "left" and leftDamageMeterActive then
+	if ChatFrame2 and ChatFrame2.isDocked and (getDamageMeterManagedSlot(1) == "left" or getDamageMeterManagedSlot(2) == "left") and leftActiveMeter ~= nil then
+		return true
+	end
+	if soloHiddenFrames[ChatFrame2] then
 		return true
 	end
 	local shared, slot = isFrameInSharedSlot(ChatFrame2)
@@ -680,14 +985,16 @@ applyCombatLogQuickButtons = function()
 	end
 
 	local clSlot = getDB().combatLogAnchor
+	local clFrames = getSlotFrames(clSlot)
+	local clGrouped = isGroupedSoloSlot(clSlot, clFrames)
 	local qbf = getCombatLogQuickButtonFrame()
 	if shouldHideCombatLogQuickButtons() then
 		if qbf then
 			qbf:Hide()
 		end
-		if isSlotTabbed(clSlot) then
+		if isSlotTabbed(clSlot) or clGrouped then
 			positionSlotTabs(clSlot)
-		elseif ChatFrame2Tab and ChatFrame2 then
+		elseif ChatFrame2Tab and ChatFrame2 and not suppressedTabs[ChatFrame2Tab] then
 			ChatFrame2Tab:ClearAllPoints()
 			ChatFrame2Tab:SetPoint("BOTTOMLEFT", ChatFrame2, "TOPLEFT", 0, 3)
 		end
@@ -698,9 +1005,9 @@ applyCombatLogQuickButtons = function()
 		if ChatFrame2 and FloatingChatFrame_UpdateBackgroundAnchors then
 			FloatingChatFrame_UpdateBackgroundAnchors(ChatFrame2)
 		end
-		if isSlotTabbed(clSlot) then
+		if isSlotTabbed(clSlot) or clGrouped then
 			positionSlotTabs(clSlot)
-		elseif ChatFrame2 and FCF_SetTabPosition then
+		elseif ChatFrame2 and FCF_SetTabPosition and not suppressedTabs[ChatFrame2Tab] then
 			FCF_SetTabPosition(ChatFrame2, 0)
 		end
 	end
@@ -710,9 +1017,12 @@ local function shouldHideManagedFrame(frame)
 	if not frame then
 		return false
 	end
-	local dmWindow = getDamageMeterWindow()
-	if frame == dmWindow and getDamageMeterManagedSlot() == "left" then
-		return not leftDamageMeterActive
+	if soloHiddenFrames[frame] then
+		return true
+	end
+	local dmCh = DM.GetChannelForWindow and DM.GetChannelForWindow(frame)
+	if dmCh and getDamageMeterManagedSlot(dmCh) == "left" then
+		return leftActiveMeter ~= dmCh
 	end
 	local shared, slot = isFrameInSharedSlot(frame)
 	if shared and slot and slotSelected[slot] then
@@ -756,19 +1066,59 @@ local function restoreSharedSlotFrame(cf)
 	end
 end
 
-local function applySlotTabStateSingle(dmWindow, slot)
-	if canModifyFrameNow(dmWindow) then
-		dmWindow:Show()
+local function applySlotTabStateSingle(only, slot, ch)
+	local showTab = shouldShowTabForFrame(only, slot, false)
+	local grouped = ((getDB().soloTabMode or "show") == "group") and (slot == "left2" or slot == "right2") and showTab
+	if not grouped then
+		soloHiddenFrames[only] = nil
+	else
+		ensureSharedSlotShowHook(only)
 	end
-	local dmTab = ensureDamageMeterTab and ensureDamageMeterTab()
-	if dmTab then
-		dmTab:Show()
-		if not InCombatLockdown() then
-			positionSlotTabs(slot)
+
+	if soloHiddenFrames[only] then
+		sharedSlotHidden[only] = true
+		if canModifyFrameNow(only) then
+			only:Hide()
+		elseif InCombatLockdown() then
+			pendingLayout = true
 		end
-		if styleDamageMeterTab then
-			styleDamageMeterTab()
+	else
+		sharedSlotHidden[only] = nil
+		if canModifyFrameNow(only) then
+			only:Show()
+		elseif InCombatLockdown() then
+			pendingLayout = true
 		end
+	end
+
+	local tab = getTabForSlotFrame(only)
+	if tab then
+		if showTab then
+			setTabSuppressed(tab, false)
+			if canModifyFrameNow(tab) then
+				tab:Show()
+			end
+			if ch then
+				if styleDamageMeterTab then
+					styleDamageMeterTab(ch)
+				end
+			elseif isFaneEnabled and isFaneEnabled() then
+				if applyTabTextColor then
+					applyTabTextColor(tab)
+				end
+			elseif FCFTab_UpdateColors then
+				FCFTab_UpdateColors(tab, not soloHiddenFrames[only])
+			end
+		else
+			setTabSuppressed(tab, true)
+		end
+	end
+
+	if only == ChatFrame2 then
+		applyCombatLogQuickButtons()
+	end
+	if not InCombatLockdown() then
+		positionSlotTabs(slot)
 	end
 end
 
@@ -776,6 +1126,7 @@ local function applySlotTabStateShared(frames, active, slot)
 	local hasCombatLog = false
 	for i = 1, #frames do
 		local f = frames[i]
+		soloHiddenFrames[f] = nil
 		if f == ChatFrame2 then
 			hasCombatLog = true
 		end
@@ -796,7 +1147,10 @@ local function applySlotTabStateShared(frames, active, slot)
 		end
 		local t = getTabForSlotFrame(f)
 		if t then
-			t:Show()
+			setTabSuppressed(t, false)
+			if canModifyFrameNow(t) then
+				t:Show()
+			end
 		end
 	end
 
@@ -813,20 +1167,17 @@ end
 
 local function applySlotTabState(slot)
 	local frames = getSlotFrames(slot)
-	local dmWindow = getDamageMeterWindow()
 
 	if not frames or #frames < 2 then
 		slotSelected[slot] = nil
 		if frames and #frames == 1 then
 			local only = frames[1]
-			restoreSharedSlotFrame(only)
-			if only == dmWindow then
-				isUpdatingSharedSlot = true
-				local ok, err = pcall(applySlotTabStateSingle, dmWindow, slot)
-				isUpdatingSharedSlot = false
-				if not ok then
-					error(err)
-				end
+			local ch = DM.GetChannelForWindow and DM.GetChannelForWindow(only)
+			isUpdatingSharedSlot = true
+			local ok, err = pcall(applySlotTabStateSingle, only, slot, ch)
+			isUpdatingSharedSlot = false
+			if not ok then
+				error(err)
 			end
 		end
 		return
@@ -853,8 +1204,10 @@ local function applySlotTabState(slot)
 	end
 end
 
-local function applyLeftDamageMeterStateBody(dmWindow)
-	if leftDamageMeterActive then
+local leftMetersScratch = { {}, {} }
+
+local function applyLeftDamageMeterStateBody(leftMeters, count)
+	if leftActiveMeter ~= nil then
 		local selectedLeft = (GENERAL_CHAT_DOCK and FCFDock_GetSelectedWindow and FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)) or ChatFrame1
 		if selectedLeft and selectedLeft ~= leftHiddenChatFrame then
 			if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
@@ -869,18 +1222,33 @@ local function applyLeftDamageMeterStateBody(dmWindow)
 		if qbf then
 			qbf:Hide()
 		end
-		sharedSlotHidden[dmWindow] = nil
-		if canModifyFrameNow(dmWindow) then
-			dmWindow:Show()
-		elseif InCombatLockdown() then
-			pendingLayout = true
+		for i = 1, count do
+			local m = leftMeters[i]
+			if m.idx == leftActiveMeter then
+				sharedSlotHidden[m.win] = nil
+				if canModifyFrameNow(m.win) then
+					m.win:Show()
+				elseif InCombatLockdown() then
+					pendingLayout = true
+				end
+			else
+				sharedSlotHidden[m.win] = true
+				if canModifyFrameNow(m.win) then
+					m.win:Hide()
+				elseif InCombatLockdown() then
+					pendingLayout = true
+				end
+			end
 		end
 	else
-		sharedSlotHidden[dmWindow] = true
-		if canModifyFrameNow(dmWindow) then
-			dmWindow:Hide()
-		elseif InCombatLockdown() then
-			pendingLayout = true
+		for i = 1, count do
+			local m = leftMeters[i]
+			sharedSlotHidden[m.win] = true
+			if canModifyFrameNow(m.win) then
+				m.win:Hide()
+			elseif InCombatLockdown() then
+				pendingLayout = true
+			end
 		end
 		if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
 			leftHiddenChatFrame:Show()
@@ -890,11 +1258,29 @@ local function applyLeftDamageMeterStateBody(dmWindow)
 end
 
 local function applyLeftDamageMeterState()
-	local dmSlot = getDamageMeterManagedSlot()
-	local dmWindow = getDamageMeterWindow()
-	if dmSlot ~= "left" or not dmWindow then
-		if leftDamageMeterActive or leftHiddenChatFrame then
-			leftDamageMeterActive = false
+	local count = 0
+	local activeValid = false
+	for idx = 1, 2 do
+		if getDamageMeterManagedSlot(idx) == "left" then
+			local win = getDamageMeterWindow(idx)
+			if win then
+				count = count + 1
+				local entry = leftMetersScratch[count]
+				entry.idx = idx
+				entry.win = win
+				if idx == leftActiveMeter then
+					activeValid = true
+				end
+			end
+		end
+	end
+	if not activeValid then
+		leftActiveMeter = nil
+	end
+
+	if count == 0 then
+		if leftActiveMeter ~= nil or leftHiddenChatFrame then
+			leftActiveMeter = nil
 			if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
 				leftHiddenChatFrame:Show()
 			end
@@ -903,29 +1289,35 @@ local function applyLeftDamageMeterState()
 		return
 	end
 
-	ensureSharedSlotShowHook(dmWindow)
-	local dmTab = ensureDamageMeterTab and ensureDamageMeterTab()
-	if dmTab then
-		dmTab:Show()
-		if not InCombatLockdown() and positionLeftDamageMeterTab then
-			positionLeftDamageMeterTab()
+	for i = 1, count do
+		local m = leftMetersScratch[i]
+		ensureSharedSlotShowHook(m.win)
+		local dmTab = ensureDamageMeterTab and ensureDamageMeterTab(m.idx)
+		if dmTab then
+			dmTab:Show()
 		end
 	end
 
 	isUpdatingSharedSlot = true
-	local ok, err = pcall(applyLeftDamageMeterStateBody, dmWindow)
+	local ok, err = pcall(applyLeftDamageMeterStateBody, leftMetersScratch, count)
 	isUpdatingSharedSlot = false
 	if not ok then
 		error(err)
 	end
 
-	if styleDamageMeterTab then
-		styleDamageMeterTab()
+	for i = 1, count do
+		local m = leftMetersScratch[i]
+		if not InCombatLockdown() and positionLeftDamageMeterTab then
+			positionLeftDamageMeterTab(m.idx)
+		end
+		if styleDamageMeterTab then
+			styleDamageMeterTab(m.idx)
+		end
 	end
 	if refreshSlotTabsAppearance and GENERAL_CHAT_DOCK then
 		local docked = (FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)) or GENERAL_CHAT_DOCK.DOCKED_CHAT_FRAMES
 		if docked then
-			local selectedLeft = (not leftDamageMeterActive) and ((FCFDock_GetSelectedWindow and FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)) or ChatFrame1) or nil
+			local selectedLeft = (leftActiveMeter == nil) and ((FCFDock_GetSelectedWindow and FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)) or ChatFrame1) or nil
 			refreshSlotTabsAppearance(docked, selectedLeft)
 		end
 	end
@@ -1005,53 +1397,79 @@ applyChatMinimizeButton = function(cf)
 end
 end
 
-local function restoreDamageMeter()
-	if leftDamageMeterActive or leftHiddenChatFrame then
-		leftDamageMeterActive = false
-		if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
+local function restoreDamageMeter(channelIdx)
+	if channelIdx == nil then
+		for idx = 1, 2 do
+			local win = getDamageMeterWindow(idx)
+			if win then
+				soloHiddenFrames[win] = nil
+			end
+			setTabSuppressed(DM.GetTab and DM.GetTab(idx), false)
+		end
+	else
+		local win = getDamageMeterWindow(channelIdx)
+		if win then
+			soloHiddenFrames[win] = nil
+		end
+		setTabSuppressed(DM.GetTab and DM.GetTab(channelIdx), false)
+	end
+	if channelIdx == nil or leftActiveMeter == channelIdx then
+		leftActiveMeter = nil
+	end
+	if (channelIdx == nil or (getDamageMeterManagedSlot(1) ~= "left" and getDamageMeterManagedSlot(2) ~= "left")) and leftHiddenChatFrame then
+		if canModifyFrameNow(leftHiddenChatFrame) then
 			leftHiddenChatFrame:Show()
 		end
 		leftHiddenChatFrame = nil
 	end
-	if DM.Restore(sharedSlotHidden) then
+	if DM.Restore(sharedSlotHidden, channelIdx) then
 		pendingLayout = true
 	end
 end
 
 local function applySharedSlotState()
-	local dmSlot = getDamageMeterManagedSlot()
-	if not dmSlot then
-		restoreDamageMeter()
-	else
-		local dmWindow = getDamageMeterWindow()
-		DM.ApplyBackground(dmWindow, getDB().hideDamageMeterBackground == true)
-		DM.ApplyControls(dmWindow, true)
-		DM.ApplyHeaderStyle(dmWindow, true)
-		DM.ApplyCollapsedState(dmWindow, not isExpanded)
+	local hideBg = getDB().hideDamageMeterBackground == true
+	for idx = 1, 2 do
+		if not getDamageMeterManagedSlot(idx) then
+			restoreDamageMeter(idx)
+		else
+			local dmWindow = getDamageMeterWindow(idx)
+			DM.ApplyBackground(dmWindow, hideBg, nil, idx)
+			DM.ApplyControls(dmWindow, true, nil, idx)
+			DM.ApplyHeaderStyle(dmWindow, true, idx)
+			DM.ApplyCollapsedState(dmWindow, not isExpanded, nil, idx)
+		end
 	end
 	applyChatMinimizeButton(ChatFrame2)
 	applyChatMinimizeButton(ChatFrame4)
 
-	local centerFrames = getSlotFrames("center")
-	local rightFrames = getSlotFrames("right")
-	if (not centerFrames or #centerFrames < 2) and (not rightFrames or #rightFrames < 2) then
+	if not getFrameNonLeftSlot(ChatFrame2) then
+		clearSoloHiddenAndTab(ChatFrame2)
 		restoreSharedSlotFrame(ChatFrame2)
+	end
+	if not getFrameNonLeftSlot(ChatFrame4) then
+		clearSoloHiddenAndTab(ChatFrame4)
 		restoreSharedSlotFrame(ChatFrame4)
 	end
 
-	applySlotTabState("center")
-	applySlotTabState("right")
 	applyLeftDamageMeterState()
+	applySlotTabState("right")
+	applySlotTabState("right2")
+	applySlotTabState("center")
+	applySlotTabState("left2")
+	if not InCombatLockdown() and positionAllSlotTabs then
+		positionAllSlotTabs()
+	end
 end
 
-local function anchorChatFrame(cf, point, offsetX, width, topOffset)
+local function anchorChatFrame(cf, point, offsetX, width, topOffset, bottomOffset)
 	if not cf then
 		return
 	end
 	cf:SetClampedToScreen(false)
 	cf:SetWidth(width)
 	cf:ClearAllPoints()
-	cf:SetPoint("BOTTOM", addon, "BOTTOM", 0, 8)
+	cf:SetPoint("BOTTOM", addon, "BOTTOM", 0, bottomOffset or 8)
 	cf:SetPoint("TOP", addon, "TOP", 0, topOffset or -6)
 	cf:SetPoint(point, addon, point, offsetX, 0)
 	if FCF_SetLocked then
@@ -1061,21 +1479,34 @@ end
 
 local ANCHOR_SLOTS = {
 	left = { point = "LEFT", offset = 28 },
+	left2 = { point = "LEFT", offset = 496 },
 	center = { point = "CENTER", offset = 0 },
+	right2 = { point = "RIGHT", offset = -496 },
 	right = { point = "RIGHT", offset = -28 },
 }
 
-local function anchorChatFrameSlot(cf, slot, width, topOffset)
+local function refreshAnchorSlots()
+	ANCHOR_SLOTS.left.offset = 28
+	ANCHOR_SLOTS.left2.offset = 28 + getSlotWidth("left") + SLOT_GAP
+	ANCHOR_SLOTS.center.offset = 0
+	ANCHOR_SLOTS.right.offset = -28
+	ANCHOR_SLOTS.right2.offset = -(28 + getSlotWidth("right") + SLOT_GAP)
+end
+
+local function anchorChatFrameSlot(cf, slot, topOffset)
 	local cfg = ANCHOR_SLOTS[slot]
 	if not cfg then
 		return false
 	end
-	anchorChatFrame(cf, cfg.point, cfg.offset, width, topOffset)
+	local ldbInset = getLDBBottomInset(slot)
+	anchorChatFrame(cf, cfg.point, cfg.offset, getSlotWidth(slot), topOffset, (ldbInset > 0) and (6 + ldbInset) or 8)
 	return true
 end
 
-local function anchorDamageMeterSlot(dmWindow, slot, width)
-	local anchored, deferred = DM.AnchorToSlot(addon, dmWindow, slot, width, ANCHOR_SLOTS, sharedSlotHidden)
+local function anchorDamageMeterSlot(dmWindow, slot, width, channelIdx)
+	local ldbInset = getLDBBottomInset(slot)
+	local bottomOffset = (ldbInset > 0) and (5 + ldbInset) or 4
+	local anchored, deferred = DM.AnchorToSlot(addon, dmWindow, slot, width, ANCHOR_SLOTS, sharedSlotHidden, bottomOffset, channelIdx)
 	if deferred then
 		pendingLayout = true
 	end
@@ -1143,6 +1574,7 @@ local function applyChatFrameLock(cf, lock)
 end
 
 local function applyChatPositionsBody(db)
+	refreshAnchorSlots()
 	local didChangeDock = false
 	if db.combatLogAnchor == "left" then
 		if ChatFrame2 and not ChatFrame2.isDocked and FCF_DockFrame then
@@ -1176,7 +1608,8 @@ local function applyChatPositionsBody(db)
 	end
 
 	if ChatFrame1 then
-		anchorChatFrame(ChatFrame1, "LEFT", 28, db.chatWidth)
+		local leftLdbInset = getLDBBottomInset("left")
+		anchorChatFrame(ChatFrame1, "LEFT", 28, getSlotWidth("left"), nil, (leftLdbInset > 0) and (6 + leftLdbInset) or 8)
 	end
 	if isCombatLogManagedByPanel() then
 		ensureCombatLogQuickButtonsHook()
@@ -1188,12 +1621,12 @@ local function applyChatPositionsBody(db)
 				topOffset = -6 - qh
 			end
 		end
-		if anchorChatFrameSlot(ChatFrame2, db.combatLogAnchor, db.chatWidth, topOffset) then
+		if anchorChatFrameSlot(ChatFrame2, db.combatLogAnchor, topOffset) then
 			applyCombatLogQuickButtons()
 		end
 	end
 
-	if ChatFrame4 and (db.chatFrame4Anchor == "center" or db.chatFrame4Anchor == "right") then
+	if ChatFrame4 and IS_NON_LEFT_SLOT[db.chatFrame4Anchor] then
 		if ChatFrame4.isDocked and FCF_UnDockFrame then
 			FCF_UnDockFrame(ChatFrame4)
 			forcedUndockedChatFrame4 = true
@@ -1215,7 +1648,7 @@ local function applyChatPositionsBody(db)
 			end
 		end
 		if not ChatFrame4.isDocked and isChatFrameActive(ChatFrame4) then
-			if anchorChatFrameSlot(ChatFrame4, db.chatFrame4Anchor, db.chatWidth) then
+			if anchorChatFrameSlot(ChatFrame4, db.chatFrame4Anchor) then
 				if FloatingChatFrame_UpdateBackgroundAnchors then
 					FloatingChatFrame_UpdateBackgroundAnchors(ChatFrame4)
 				end
@@ -1242,11 +1675,13 @@ local function applyChatPositionsBody(db)
 		FCF_DockFrame(ChatFrame4, dockIdx, false)
 	end
 
-	local dmSlot = getDamageMeterManagedSlot()
-	if dmSlot then
-		local dmWindow = getDamageMeterWindow()
-		if dmWindow then
-			anchorDamageMeterSlot(dmWindow, dmSlot, db.chatWidth)
+	for idx = 1, 2 do
+		local dmSlot = getDamageMeterManagedSlot(idx)
+		if dmSlot then
+			local dmWindow = getDamageMeterWindow(idx)
+			if dmWindow then
+				anchorDamageMeterSlot(dmWindow, dmSlot, getSlotWidth(dmSlot), idx)
+			end
 		end
 	end
 
@@ -1492,18 +1927,25 @@ end
 ns.TabBridge = {
 	getChatFrames = getChatFrames,
 	isLeftDamageMeterActive = function()
-		return getDamageMeterManagedSlot() == "left" and leftDamageMeterActive
+		return leftActiveMeter ~= nil
 	end,
-	isDamageMeterSelected = function()
-		local dmSlot = getDamageMeterManagedSlot()
+	isTabSuppressed = function(tab)
+		return suppressedTabs[tab] == true
+	end,
+	isFrameSoloHidden = function(frame)
+		return soloHiddenFrames[frame] == true
+	end,
+	isDamageMeterSelected = function(channelIdx)
+		local ch = channelIdx or 1
+		local dmSlot = getDamageMeterManagedSlot(ch)
 		if dmSlot == "left" then
-			return leftDamageMeterActive
+			return leftActiveMeter == ch
 		end
-		if dmSlot == "center" or dmSlot == "right" then
-			local dmWindow = getDamageMeterWindow()
+		if dmSlot and IS_NON_LEFT_SLOT[dmSlot] then
+			local dmWindow = getDamageMeterWindow(ch)
 			local frames = getSlotFrames(dmSlot)
 			if not frames or #frames < 2 then
-				return true
+				return not (dmWindow and soloHiddenFrames[dmWindow])
 			end
 			return slotSelected[dmSlot] == dmWindow
 		end
@@ -1513,20 +1955,36 @@ ns.TabBridge = {
 	getSlotSelected = function(slot)
 		return slotSelected[slot]
 	end,
-	onDamageMeterTabClick = function()
-		local dmSlot = getDamageMeterManagedSlot()
+	onDamageMeterTabClick = function(channelIdx)
+		local ch = channelIdx or 1
+		local dmSlot = getDamageMeterManagedSlot(ch)
 		if not dmSlot then
 			return
 		end
 		if dmSlot == "left" then
-			leftDamageMeterActive = true
+			leftActiveMeter = ch
 			applyLeftDamageMeterState()
-		elseif dmSlot == "center" or dmSlot == "right" then
-			slotSelected[dmSlot] = getDamageMeterWindow()
+		elseif IS_NON_LEFT_SLOT[dmSlot] then
+			local dmWindow = getDamageMeterWindow(ch)
+			local frames = getSlotFrames(dmSlot)
+			if dmWindow and isGroupedSoloSlot(dmSlot, frames) then
+				soloHiddenFrames[dmWindow] = (not soloHiddenFrames[dmWindow]) and true or nil
+				applySlotTabState(dmSlot)
+				if positionAllSlotTabs then
+					positionAllSlotTabs()
+				end
+				return
+			end
+			slotSelected[dmSlot] = dmWindow
 			applySlotTabState(dmSlot)
 		end
 	end,
 	positionSlotTabs = positionSlotTabs,
+	positionAllSlotTabs = function()
+		if positionAllSlotTabs then
+			positionAllSlotTabs()
+		end
+	end,
 }
 
 do
@@ -1892,6 +2350,9 @@ function ns.ApplySettings()
 	if ns.XPBar and ns.XPBar.Apply then
 		ns.XPBar.Apply()
 	end
+	if ns.LDB and ns.LDB.Apply then
+		ns.LDB.Apply()
+	end
 	applyChatChrome()
 	applyChatScrollbars()
 	applyChatPositions()
@@ -1983,11 +2444,11 @@ local function installHooks()
 			end
 			if frame == ChatFrame4 or frame == ChatFrame2 then
 				sharedSlotHidden[frame] = nil
-				if slotSelected.center == frame then
-					slotSelected.center = nil
-				end
-				if slotSelected.right == frame then
-					slotSelected.right = nil
+				for i = 1, #NON_LEFT_SLOTS do
+					local s = NON_LEFT_SLOTS[i]
+					if slotSelected[s] == frame then
+						slotSelected[s] = nil
+					end
 				end
 				applyChatPositions()
 			end
@@ -1997,11 +2458,18 @@ local function installHooks()
 	if type(FCF_SetTabPosition) == "function" then
 		hooksecurefunc("FCF_SetTabPosition", function(chatFrame)
 			local slot = getFrameNonLeftSlot(chatFrame)
-			if slot and isSlotTabbed(slot) then
+			if slot and (isSlotTabbed(slot) or isGroupedSoloSlot(slot, getSlotFrames(slot))) then
 				positionSlotTabs(slot)
+			elseif chatFrame == ChatFrame2 and ChatFrame2Tab and suppressedTabs[ChatFrame2Tab] then
+				setTabSuppressed(ChatFrame2Tab, true)
 			elseif chatFrame == ChatFrame2 and shouldHideCombatLogQuickButtons() and ChatFrame2Tab then
 				ChatFrame2Tab:ClearAllPoints()
 				ChatFrame2Tab:SetPoint("BOTTOMLEFT", ChatFrame2, "TOPLEFT", 0, 3)
+			end
+			if slot == "right" and (getDB().soloTabMode or "show") == "group" then
+				positionSlotTabs("right2")
+			elseif not slot and chatFrame and chatFrame.isDocked and (getDB().soloTabMode or "show") == "group" then
+				positionSlotTabs("left2")
 			end
 		end)
 	end
@@ -2011,8 +2479,8 @@ local function installHooks()
 			if (not button or button == "LeftButton") and tab and tab.GetID then
 				local cf = _G["ChatFrame" .. tab:GetID()]
 				if cf then
-					if cf.isDocked and leftDamageMeterActive then
-						leftDamageMeterActive = false
+					if cf.isDocked and leftActiveMeter ~= nil then
+						leftActiveMeter = nil
 						leftHiddenChatFrame = nil
 						applyLeftDamageMeterState()
 					else
@@ -2020,6 +2488,15 @@ local function installHooks()
 						if shared and slot then
 							slotSelected[slot] = cf
 							applySlotTabState(slot)
+						elseif slot then
+							local frames = getSlotFrames(slot)
+							if isGroupedSoloSlot(slot, frames) and frames[1] == cf then
+								soloHiddenFrames[cf] = (not soloHiddenFrames[cf]) and true or nil
+								applySlotTabState(slot)
+								if positionAllSlotTabs then
+									positionAllSlotTabs()
+								end
+							end
 						end
 					end
 				end
@@ -2095,6 +2572,9 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 			if ns.XPBar and ns.XPBar.Apply then
 				ns.XPBar.Apply()
 			end
+			if ns.LDB and ns.LDB.Apply then
+				ns.LDB.Apply()
+			end
 			syncSecureAttributes()
 			if C_AddOns and C_AddOns.IsAddOnLoaded then
 				if C_AddOns.IsAddOnLoaded("Blizzard_CombatLog") then
@@ -2120,6 +2600,9 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 			end
 			if oPanelLoaded then
 				applyChatPositions()
+				if ns.LDB and ns.LDB.Apply then
+					ns.LDB.Apply()
+				end
 				if ns.ApplyTabStyle then
 					ns.ApplyTabStyle()
 				end
@@ -2165,6 +2648,9 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 		applyChatPositions()
 		syncSecureAttributes()
 		updateBgCustomTexCoords()
+		if ns.LDB and ns.LDB.Apply then
+			ns.LDB.Apply()
+		end
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		if self:GetScript("OnUpdate") then
 			animResizeViewport = false
