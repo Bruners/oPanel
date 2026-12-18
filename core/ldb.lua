@@ -955,12 +955,12 @@ local function applyContainerGeometry()
 	else
 		local leftInset = EDGE_MARGIN + leftW + SLOT_GAP
 		local rightInset = EDGE_MARGIN + rightW + SLOT_GAP
-		if panelW - leftInset - rightInset >= 120 then
-			container:SetPoint("BOTTOMLEFT", parentRef, "BOTTOMLEFT", leftInset, BAR_BOTTOM_Y)
-			container:SetPoint("BOTTOMRIGHT", parentRef, "BOTTOMRIGHT", -rightInset, BAR_BOTTOM_Y)
+		local symmetricW = panelW - (max(leftInset, rightInset) * 2)
+		container:SetPoint("BOTTOM", parentRef, "BOTTOM", 0, BAR_BOTTOM_Y)
+		if symmetricW >= 120 then
+			container:SetWidth(symmetricW)
 		else
-			container:SetPoint("BOTTOM", parentRef, "BOTTOM", 0, BAR_BOTTOM_Y)
-			container:SetWidth(max(120, panelW - (EDGE_MARGIN * 2)))
+			container:SetWidth(max(120, min(db.centerWidth or chatW, panelW - (EDGE_MARGIN * 2))))
 		end
 	end
 end

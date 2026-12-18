@@ -1205,16 +1205,18 @@ local function onManagedWindowStartMoving(self)
 	end
 end
 
-local function lockFrameMovement(frame, lock)
+local function lockFrameMovement(frame, lock, keepMovable)
 	if not frame or not DM.CanModifyNow(frame) then
 		return
 	end
 	if lock then
-		if origMovableByWindow[frame] == nil and frame.IsMovable then
-			origMovableByWindow[frame] = frame:IsMovable() and true or false
-		end
-		if frame.SetMovable then
-			frame:SetMovable(false)
+		if not keepMovable then
+			if origMovableByWindow[frame] == nil and frame.IsMovable then
+				origMovableByWindow[frame] = frame:IsMovable() and true or false
+			end
+			if frame.SetMovable then
+				frame:SetMovable(false)
+			end
 		end
 		if frame.RegisterForDrag then
 			frame:RegisterForDrag()
@@ -1300,7 +1302,7 @@ local function anchorToSlotBody(ch, addon, dmWindow, width, cfg)
 	dmWindow:SetPoint("BOTTOM", addon, "BOTTOM", 0, ch.activeBottomOffset)
 	dmWindow:SetPoint("TOP", addon, "TOP", 0, -topInset)
 	dmWindow:SetPoint(cfg.point, addon, cfg.point, cfg.offset, 0)
-	lockFrameMovement(dmWindow, true)
+	lockFrameMovement(dmWindow, true, ch.activeManagedProvider and ch.activeManagedProvider.keepWindowMovable)
 	if ch.activeManagedProvider and ch.activeManagedProvider.applyLock then
 		ch.activeManagedProvider.applyLock(dmWindow, true, lockFrameMovement)
 	end
@@ -2429,40 +2431,533 @@ local function getOmenWindow()
 	return _G.OmenAnchor or (_G.Omen and _G.Omen.Anchor) or nil
 end
 
-DM.RegisterSecondaryProvider({
-	id = "omen",
-	addonName = "Omen",
-	tabLabelKey = "TAB_THREAT_METER",
-	getWindow = getOmenWindow,
-	isEnabled = function()
-		return getOmenWindow() ~= nil
-	end,
-	getTopInset = function(_, collapsed)
-		if collapsed then
-			return 4
+do
+	local omenOrigClips = newWeakKeyTable()
+	local omenOrigResizable = newWeakKeyTable()
+	local omenOrigVGrips = newWeakKeyTable()
+	local omenOrigTitleTextPoints = newWeakKeyTable()
+	local omenOrigTitleTextWordWrap = newWeakKeyTable()
+	local omenHookedWins = newWeakKeyTable()
+	local omenHookedAddons = newWeakKeyTable()
+	local omenEnforcingLayout = false
+	local omenActiveWin = nil
+	local omenLastSyncedWidth = nil
+	local omenDeferredSyncPending = false
+	local omenDeferredBarsPending = false
+
+	local function getOmenTitle()
+		local omen = _G.Omen
+		return (omen and omen.Title) or _G.OmenTitle or nil
+	end
+
+	local function getOmenBarList()
+		local omen = _G.Omen
+		return (omen and omen.BarList) or _G.OmenBarList or nil
+	end
+
+	local function getOmenProfile()
+		local omen = _G.Omen
+		return (omen and omen.db and omen.db.profile) or nil
+	end
+
+	local function isOmenManaged(win)
+		return not restoringWindow and win ~= nil and win == omenActiveWin
+			and channels[2].activeManagedWindow == win
+			and VALID_SLOTS[getDB().secondaryMeterAnchor] == true
+	end
+
+	local function getOmenTargetWidth(win)
+		if win and win == channels[2].activeManagedWindow then
+			return channels[2].activeWidth
 		end
-		if _G.OmenTitle and _G.OmenTitle.GetHeight then
-			local h = _G.OmenTitle:GetHeight() or 0
-			if h > 0 then
-				return h + 2
+		return nil
+	end
+
+	local function isOmenTitleDisabledByProfile()
+		local profile = getOmenProfile()
+		return profile ~= nil and profile.TitleBar ~= nil and profile.TitleBar.ShowTitleBar == false
+	end
+
+	local function applyOmenBarListAnchors(win, collapsed)
+		local barList = getOmenBarList()
+		if not win or not barList or not barList.ClearAllPoints or not barList.SetPoint or not DM.CanModifyNow(barList) then
+			return
+		end
+		local title = getOmenTitle()
+		local useTopOfWin = collapsed or not title or isOmenTitleDisabledByProfile()
+		omenEnforcingLayout = true
+		if useTopOfWin then
+			if not pointsMatch2(barList, "TOPLEFT", win, "TOPLEFT", 0, 0, "BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0) then
+				barList:ClearAllPoints()
+				barList:SetPoint("TOPLEFT", win, "TOPLEFT", 0, 0)
+				barList:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0)
+			end
+		elseif not pointsMatch2(barList, "TOPLEFT", title, "BOTTOMLEFT", 0, 0, "BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0) then
+			barList:ClearAllPoints()
+			barList:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, 0)
+			barList:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", 0, 0)
+		end
+		omenEnforcingLayout = false
+	end
+
+	local function toggleOmenClip(frame, enable)
+		if not frame or not frame.SetClipsChildren or not DM.CanModifyNow(frame) then
+			return
+		end
+		if enable then
+			if omenOrigClips[frame] == nil and frame.DoesClipChildren then
+				omenOrigClips[frame] = frame:DoesClipChildren() and true or false
+			end
+			frame:SetClipsChildren(true)
+		elseif omenOrigClips[frame] ~= nil then
+			local wasClipping = omenOrigClips[frame]
+			omenOrigClips[frame] = nil
+			frame:SetClipsChildren(wasClipping)
+		end
+	end
+
+	local function applyOmenClips(win, enable)
+		toggleOmenClip(win, enable)
+		toggleOmenClip(getOmenBarList(), enable)
+	end
+
+	local function toggleOmenResizable(frame, locked)
+		if not frame or not frame.SetResizable or not DM.CanModifyNow(frame) then
+			return
+		end
+		if locked then
+			if omenOrigResizable[frame] == nil and frame.IsResizable then
+				omenOrigResizable[frame] = frame:IsResizable() and true or false
+			end
+			frame:SetResizable(false)
+		elseif omenOrigResizable[frame] ~= nil then
+			local wasResizable = omenOrigResizable[frame]
+			omenOrigResizable[frame] = nil
+			frame:SetResizable(wasResizable)
+		end
+	end
+
+	local function applyOmenTitleTextClamp(clamp)
+		local omen = _G.Omen
+		local title = getOmenTitle()
+		local titleText = omen and omen.TitleText
+		if not titleText then
+			return
+		end
+		if clamp then
+			if not title then
+				return
+			end
+			if not omenOrigTitleTextPoints[titleText] and titleText.GetNumPoints and titleText.GetPoint then
+				local pts = {}
+				local numPoints = titleText:GetNumPoints() or 0
+				for i = 1, numPoints do
+					pts[i] = { titleText:GetPoint(i) }
+				end
+				omenOrigTitleTextPoints[titleText] = pts
+			end
+			if omenOrigTitleTextWordWrap[titleText] == nil and titleText.CanWordWrap then
+				omenOrigTitleTextWordWrap[titleText] = titleText:CanWordWrap() and true or false
+			end
+			if titleText.ClearAllPoints and titleText.SetPoint then
+				titleText:ClearAllPoints()
+				titleText:SetPoint("LEFT", title, "LEFT", 8, 1)
+				titleText:SetPoint("RIGHT", title, "RIGHT", -8, 1)
+			end
+			if titleText.SetWordWrap then
+				titleText:SetWordWrap(false)
+			end
+		else
+			local savedPoints = omenOrigTitleTextPoints[titleText]
+			if savedPoints and titleText.ClearAllPoints and titleText.SetPoint then
+				titleText:ClearAllPoints()
+				for _, pt in ipairs(savedPoints) do
+					titleText:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
+				end
+			end
+			omenOrigTitleTextPoints[titleText] = nil
+			if omenOrigTitleTextWordWrap[titleText] ~= nil and titleText.SetWordWrap then
+				titleText:SetWordWrap(omenOrigTitleTextWordWrap[titleText])
+			end
+			omenOrigTitleTextWordWrap[titleText] = nil
+		end
+	end
+
+	local syncOmenBarsAndLabels
+
+	local function onDeferredOmenSync()
+		omenDeferredSyncPending = false
+		if isOmenManaged(omenActiveWin) then
+			syncOmenBarsAndLabels(omenActiveWin, true)
+		end
+	end
+
+	local function onDeferredOmenBarsRefresh()
+		omenDeferredBarsPending = false
+		if not isOmenManaged(omenActiveWin) then
+			return
+		end
+		local omen = _G.Omen
+		if omen and omen.UpdateBars then
+			omenEnforcingLayout = true
+			pcall(omen.UpdateBars, omen)
+			omenEnforcingLayout = false
+		end
+	end
+
+	local function syncOmenBarsBody(omen, barListReady)
+		if omen.ResizeBars then
+			pcall(omen.ResizeBars, omen)
+		end
+		if barListReady and omen.ReAnchorLabels then
+			pcall(omen.ReAnchorLabels, omen)
+		end
+		if omen.UpdateBars then
+			pcall(omen.UpdateBars, omen)
+		end
+	end
+
+	syncOmenBarsAndLabels = function(win, force)
+		if not isOmenManaged(win) then
+			return
+		end
+		local targetW = getOmenTargetWidth(win)
+		if not targetW or targetW <= 0 then
+			return
+		end
+
+		local omen = _G.Omen
+		local profile = getOmenProfile()
+		local barList = getOmenBarList()
+		local barListW = barList and barList.GetWidth and barList:GetWidth()
+		local barListReady = barListW ~= nil and not (issecretvalue and issecretvalue(barListW)) and barListW > 20
+
+		if not barListReady and C_Timer and C_Timer.After and not omenDeferredSyncPending then
+			omenDeferredSyncPending = true
+			C_Timer.After(0, onDeferredOmenSync)
+		end
+
+		if not force and omenLastSyncedWidth and abs(omenLastSyncedWidth - targetW) <= 0.5 and barListReady then
+			return
+		end
+
+		if profile then
+			if not omenOrigVGrips[win] then
+				local origW = (origSizeByWindow[win] and origSizeByWindow[win][1]) or profile.PositionW or 200
+				if (issecretvalue and issecretvalue(origW)) or type(origW) ~= "number" or origW < 40 then
+					origW = 200
+				end
+				omenOrigVGrips[win] = {
+					v1 = profile.VGrip1 or 85,
+					v2 = profile.VGrip2 or 115,
+					origW = origW,
+				}
+			end
+
+			local orig = omenOrigVGrips[win]
+			local ratio1 = (orig.v1 or 85) / orig.origW
+			local ratio2 = (orig.v2 or 115) / orig.origW
+			local showTPS = profile.Bar and profile.Bar.ShowTPS
+			local v1 = floor(targetW * ratio1 + 0.5)
+			local v2 = floor(targetW * ratio2 + 0.5)
+
+			if v1 < 10 then
+				v1 = 10
+			end
+			if v1 > targetW - 10 then
+				v1 = targetW - 10
+			end
+			if showTPS then
+				if v2 < v1 + 10 then
+					v2 = v1 + 10
+				end
+				if v1 > targetW - 20 then
+					v1 = targetW - 20
+					v2 = targetW - 10
+				end
+			end
+
+			profile.VGrip1 = v1
+			profile.VGrip2 = v2
+		end
+
+		if omen then
+			omenEnforcingLayout = true
+			local ok, err = pcall(syncOmenBarsBody, omen, barListReady)
+			omenEnforcingLayout = false
+			if not ok then
+				error(err)
 			end
 		end
-		return 20
-	end,
-	applyBackground = function(win, hide, toggleBgRegionFn, toggleBgRegionListFn)
-		DM.ApplyGenericBackground(win, hide)
-		toggleBackdrop(win, hide)
-		if _G.OmenBarList then
-			toggleBackdrop(_G.OmenBarList, hide)
+
+		if barListReady then
+			omenLastSyncedWidth = targetW
 		end
-		if _G.OmenTitle then
-			toggleBackdrop(_G.OmenTitle, hide)
-			if _G.OmenTitle.GetRegions then
-				toggleBgRegionListFn(hide, true, _G.OmenTitle:GetRegions())
+	end
+
+	local function enforceOmenWinSize(win, targetW)
+		win:SetWidth(targetW)
+		reanchorActiveWindow(channels[2])
+	end
+
+	local function onOmenWinResizeAttempt(self)
+		if omenEnforcingLayout or applyingWindowGeometry or not isOmenManaged(self) then
+			return
+		end
+		local targetW = getOmenTargetWidth(self)
+		if not targetW or not DM.CanModifyNow(self) then
+			return
+		end
+		local curW = self.GetWidth and self:GetWidth()
+		if curW and not (issecretvalue and issecretvalue(curW)) and abs(curW - targetW) > 0.5 then
+			omenEnforcingLayout = true
+			local ok, err = pcall(enforceOmenWinSize, self, targetW)
+			omenEnforcingLayout = false
+			if not ok then
+				error(err)
 			end
 		end
-	end,
-	applyCollapsed = function(_, hide, toggleCollapsedWidgetFn)
-		toggleCollapsedWidgetFn(_G.OmenTitle, hide)
-	end,
-})
+	end
+
+	local function onOmenWinStartSizing(self)
+		if omenEnforcingLayout or applyingWindowGeometry or not isOmenManaged(self) or not DM.CanModifyNow(self) then
+			return
+		end
+		if self.StopMovingOrSizing then
+			self:StopMovingOrSizing()
+		end
+		reanchorActiveWindow(channels[2])
+	end
+
+	local function onOmenSetAnchors()
+		if omenEnforcingLayout or applyingWindowGeometry or not isOmenManaged(omenActiveWin) then
+			return
+		end
+		reanchorActiveWindow(channels[2])
+		applyOmenBarListAnchors(omenActiveWin, isCollapsedMode)
+	end
+
+	local function onOmenTitleOrBackdropUpdate()
+		if omenEnforcingLayout or not isOmenManaged(omenActiveWin) then
+			return
+		end
+		applyOmenBarListAnchors(omenActiveWin, isCollapsedMode)
+		local ch = channels[2]
+		if shouldHideBackground() then
+			ch.lastAppliedBgWindow = nil
+			DM.ApplyBackground(omenActiveWin, true, ch.activeManagedProvider, 2)
+		end
+		if isAnySlotManaged() then
+			ch.lastAppliedHeaderWindow = nil
+			DM.ApplyHeaderStyle(omenActiveWin, true, 2)
+		end
+	end
+
+	local function onOmenProfileChanged()
+		if omenEnforcingLayout or not isOmenManaged(omenActiveWin) then
+			return
+		end
+		local win = omenActiveWin
+		local profile = getOmenProfile()
+		if profile then
+			origProviderLocked[win] = profile.Locked and true or false
+			profile.Locked = true
+		end
+		omenOrigVGrips[win] = nil
+		omenLastSyncedWidth = nil
+		reanchorActiveWindow(channels[2])
+		local ch = channels[2]
+		ch.lastAppliedBgWindow = nil
+		ch.lastAppliedCtrlWindow = nil
+		ch.lastAppliedHeaderWindow = nil
+		DM.ApplyBackground(win, getDB().hideDamageMeterBackground == true, ch.activeManagedProvider, 2)
+		DM.ApplyControls(win, true, ch.activeManagedProvider, 2)
+		DM.ApplyHeaderStyle(win, true, 2)
+		DM.ApplyCollapsedState(win, isCollapsedMode, nil, 2)
+	end
+
+	local function ensureOmenHooks(win)
+		if win and not omenHookedWins[win] then
+			omenHookedWins[win] = true
+			if win.SetWidth then
+				hooksecurefunc(win, "SetWidth", onOmenWinResizeAttempt)
+			end
+			if win.SetSize then
+				hooksecurefunc(win, "SetSize", onOmenWinResizeAttempt)
+			end
+			if win.StartSizing then
+				hooksecurefunc(win, "StartSizing", onOmenWinStartSizing)
+			end
+		end
+		local omen = _G.Omen
+		if omen and not omenHookedAddons[omen] then
+			omenHookedAddons[omen] = true
+			if omen.SetAnchors then
+				hooksecurefunc(omen, "SetAnchors", onOmenSetAnchors)
+			end
+			if omen.UpdateTitleBar then
+				hooksecurefunc(omen, "UpdateTitleBar", onOmenTitleOrBackdropUpdate)
+			end
+			if omen.UpdateBackdrop then
+				hooksecurefunc(omen, "UpdateBackdrop", onOmenTitleOrBackdropUpdate)
+			end
+			if omen.OnProfileChanged then
+				hooksecurefunc(omen, "OnProfileChanged", onOmenProfileChanged)
+			end
+		end
+	end
+
+	local function restoreOmenBody(omen)
+		if omen.ResizeBars then
+			pcall(omen.ResizeBars, omen)
+		end
+		if omen.ReAnchorLabels then
+			pcall(omen.ReAnchorLabels, omen)
+		end
+		if omen.UpdateGrips then
+			pcall(omen.UpdateGrips, omen)
+		end
+		if omen.UpdateBars then
+			pcall(omen.UpdateBars, omen)
+		end
+	end
+
+	DM.RegisterSecondaryProvider({
+		id = "omen",
+		addonName = "Omen",
+		tabLabelKey = "TAB_THREAT_METER",
+		-- Keep OmenAnchor movable/resizable so Omen:SetAnchors()'s SetUserPlaced(false) does not error.
+		keepWindowMovable = true,
+		getWindow = getOmenWindow,
+		isEnabled = function()
+			return getOmenWindow() ~= nil
+		end,
+		getTopInset = function(_, collapsed)
+			return collapsed and 4 or 6
+		end,
+		applyBackground = function(win, hide, toggleBgRegionFn, toggleBgRegionListFn)
+			DM.ApplyGenericBackground(win, hide)
+			toggleBackdrop(win, hide)
+			local barList = getOmenBarList()
+			if barList then
+				toggleBackdrop(barList, hide)
+				toggleBgRegionFn(barList.Background, hide)
+				toggleBgRegionFn(barList.Bg, hide)
+				if barList.GetRegions then
+					toggleBgRegionListFn(hide, true, barList:GetRegions())
+				end
+			end
+			local title = getOmenTitle()
+			if title then
+				toggleBackdrop(title, hide)
+				if title.GetRegions then
+					toggleBgRegionListFn(hide, true, title:GetRegions())
+				end
+			end
+		end,
+		applyControls = function(win, hide, toggleControlFn)
+			DM.ApplyGenericControls(win, hide)
+			local omen = _G.Omen
+			toggleControlFn((omen and omen.Grip) or _G.OmenResizeGrip, hide)
+			toggleControlFn((omen and omen.VGrip1) or _G.OmenVResizeGrip1, hide)
+			toggleControlFn((omen and omen.VGrip2) or _G.OmenVResizeGrip2, hide)
+		end,
+		applyCollapsed = function(win, hide, toggleCollapsedWidgetFn)
+			local title = getOmenTitle()
+			if title then
+				if hide or isOmenTitleDisabledByProfile() then
+					toggleCollapsedWidgetFn(title, true)
+				else
+					toggleCollapsedWidgetFn(title, false)
+				end
+			end
+			applyOmenBarListAnchors(win, hide)
+			local omen = _G.Omen
+			if omen and omen.UpdateBars then
+				omenEnforcingLayout = true
+				pcall(omen.UpdateBars, omen)
+				omenEnforcingLayout = false
+			end
+			if C_Timer and C_Timer.After and not omenDeferredBarsPending then
+				omenDeferredBarsPending = true
+				local delay = (getDB().animationDuration or 0) + 0.05
+				C_Timer.After(delay, onDeferredOmenBarsRefresh)
+			end
+		end,
+		applyLock = function(win, locked, lockFrameFn)
+			local title = getOmenTitle()
+			local barList = getOmenBarList()
+			lockFrameFn(title, locked)
+			lockFrameFn(barList, locked)
+			toggleOmenResizable(barList, locked)
+			local profile = getOmenProfile()
+			if profile then
+				if locked then
+					if origProviderLocked[win] == nil then
+						origProviderLocked[win] = profile.Locked and true or false
+					end
+					profile.Locked = true
+				elseif origProviderLocked[win] ~= nil then
+					profile.Locked = origProviderLocked[win]
+					origProviderLocked[win] = nil
+				end
+			end
+			local omen = _G.Omen
+			if omen and omen.UpdateGrips then
+				omenEnforcingLayout = true
+				pcall(omen.UpdateGrips, omen)
+				omenEnforcingLayout = false
+			end
+		end,
+		applyHeaderStyle = function(_, apply, r, g, b, _, styleHeaderFontStringFn)
+			local omen = _G.Omen
+			if omen and omen.TitleText then
+				styleHeaderFontStringFn(omen.TitleText, apply, r, g, b)
+			end
+			local title = getOmenTitle()
+			if title and title.GetRegions then
+				styleHeaderRegionList(apply, r, g, b, false, title:GetRegions())
+			end
+		end,
+		onAnchor = function(win)
+			omenActiveWin = win
+			if win.SetClampedToScreen then
+				win:SetClampedToScreen(false)
+			end
+			ensureOmenHooks(win)
+			applyOmenClips(win, true)
+			applyOmenTitleTextClamp(true)
+			applyOmenBarListAnchors(win, isCollapsedMode)
+			syncOmenBarsAndLabels(win, false)
+		end,
+		onRestore = function(win)
+			if omenActiveWin == win then
+				omenActiveWin = nil
+			end
+			omenLastSyncedWidth = nil
+			applyOmenTitleTextClamp(false)
+			applyOmenBarListAnchors(win, false)
+			applyOmenClips(win, false)
+			toggleOmenResizable(getOmenBarList(), false)
+
+			local profile = getOmenProfile()
+			local orig = omenOrigVGrips[win]
+			omenOrigVGrips[win] = nil
+			if profile and orig then
+				profile.VGrip1 = orig.v1
+				profile.VGrip2 = orig.v2
+			end
+
+			local omen = _G.Omen
+			if omen then
+				omenEnforcingLayout = true
+				local ok, err = pcall(restoreOmenBody, omen)
+				omenEnforcingLayout = false
+				if not ok then
+					error(err)
+				end
+			end
+			win:Show()
+		end,
+	})
+end

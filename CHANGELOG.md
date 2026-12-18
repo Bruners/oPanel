@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.1.1
+### Fixed
+- **Omen / Omen Forever Docking**:
+  - Suppressed `OmenResizeGrip`, `OmenVResizeGrip1`, and `OmenVResizeGrip2` while docked, locked Omen against accidental dragging/resizing, and prevented `OmenAnchor:SetUserPlaced(): Frame is not movable or resizable` errors during `PLAYER_LOGIN` / `Omen:SetAnchors()`.
+  - Eliminated top dead space in both expanded and collapsed states by adjusting `getTopInset` (`6 px` expanded / `4 px` collapsed) and anchoring `OmenBarList` directly to `OmenAnchor` when collapsed or when Omen's title bar is disabled.
+  - Added proportional column-grip (`VGrip1`/`VGrip2`) scaling and bar/label width syncing, child clipping, title text clamping and header color styling, anchor-drift protection hooks, and full state restoration on undock.
+- **LDB Feed Bar**:
+  - Centered the `Center Only` LDB feed bar directly on the screen rather than the asymmetric gap between left and right slots when inner slots (such as Threat Meter in `Right 2`) are occupied.
+
 ## v2.1.0
 ### Added
 - **LDB Feed Bar (`Options -> AddOns -> oPanel -> LDB Feed`)**:
