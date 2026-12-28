@@ -35,7 +35,7 @@ local max = math.max
 local floor = math.floor
 local ceil = math.ceil
 local abs = math.abs
-local unpack = unpack or table.unpack
+local unpack = unpack
 
 local SLOT_COUNT = 6
 local SLOT_KEYS = { "ldbSlot1", "ldbSlot2", "ldbSlot3", "ldbSlot4", "ldbSlot5", "ldbSlot6" }

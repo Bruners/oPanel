@@ -54,6 +54,7 @@ local DEFAULTS = {
 	damageMeterCompactCollapsed = false,
 	damageMeterHeaderColor = "ffa335ee",
 	startExpanded = true,
+	dockGlass = true,
 	editBoxOnTop = true,
 	hideBlizzardArtBar = true,
 
@@ -85,6 +86,10 @@ local DEFAULTS = {
 	tabBgAlpha = 0.5,
 	tabBgShape = "rounded_top",
 	tabBgWidth = 6,
+	tabFadeEnabled = false,
+	tabFadeAlpha = 0.0,
+	tabFadeDelay = 1.5,
+	tabFadeDuration = 0.4,
 	soloTabMode = "show",
 	tabVisMeter1 = "auto",
 	tabVisMeter2 = "auto",
@@ -348,6 +353,12 @@ local OPTION_SCHEMA = {
 		label = "OPT_FANE_TABS",
 		tooltip = "OPT_FANE_TABS_TOOLTIP",
 	},
+	{
+		key = "dockGlass",
+		kind = "checkbox",
+		label = "OPT_DOCK_GLASS",
+		tooltip = "OPT_DOCK_GLASS_TOOLTIP",
+	},
 	{ kind = "header", label = "SEC_SLOT_WIDTHS" },
 	{
 		key = "chatWidth",
@@ -581,6 +592,15 @@ local STYLING_SCHEMA = {
 
 	{ kind = "header", label = "SEC_TAB_STYLE" },
 	{
+		key = "enableFaneTabs",
+		kind = "proxy_checkbox",
+		variable = "OPANEL_enableFaneTabs_style",
+		syncVariable = "OPANEL_enableFaneTabs",
+		apply = "tab",
+		label = "OPT_FANE_TABS",
+		tooltip = "OPT_FANE_TABS_TOOLTIP",
+	},
+	{
 		key = "tabFont",
 		kind = "media",
 		apply = "tab",
@@ -674,6 +694,46 @@ local STYLING_SCHEMA = {
 		label = "OPT_TAB_BG_ALPHA",
 		tooltip = "OPT_TAB_BG_ALPHA_TOOLTIP",
 		formatter = formatPercent,
+	},
+	{
+		key = "tabFadeEnabled",
+		kind = "checkbox",
+		apply = "tab",
+		label = "OPT_TAB_FADE_ENABLED",
+		tooltip = "OPT_TAB_FADE_ENABLED_TOOLTIP",
+	},
+	{
+		key = "tabFadeAlpha",
+		kind = "slider",
+		apply = "tab",
+		min = 0,
+		max = 0.8,
+		step = 0.05,
+		label = "OPT_TAB_FADE_ALPHA",
+		tooltip = "OPT_TAB_FADE_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+	{
+		key = "tabFadeDelay",
+		kind = "slider",
+		apply = "tab",
+		min = 0,
+		max = 10,
+		step = 0.5,
+		label = "OPT_TAB_FADE_DELAY",
+		tooltip = "OPT_TAB_FADE_DELAY_TOOLTIP",
+		formatter = formatSeconds,
+	},
+	{
+		key = "tabFadeDuration",
+		kind = "slider",
+		apply = "tab",
+		min = 0,
+		max = 2.0,
+		step = 0.1,
+		label = "OPT_TAB_FADE_DURATION",
+		tooltip = "OPT_TAB_FADE_DURATION_TOOLTIP",
+		formatter = formatSeconds,
 	},
 	{ kind = "header", label = "SEC_TAB_VISIBILITY" },
 	{
@@ -1313,13 +1373,40 @@ function ns.ClearAllStylePreviews(silent)
 	end
 end
 
-function ns.ParseHexRGB(hex, fallbackHex)
+local HEX_CACHE_MAX = 128
+local hexRGBCache = {}
+local hexRGBCacheCount = 0
+
+local function getCachedHexRGB(hex)
+	if type(hex) ~= "string" then
+		return nil
+	end
+	local cached = hexRGBCache[hex]
+	if cached ~= nil then
+		if cached == false then
+			return nil
+		end
+		return cached[1], cached[2], cached[3]
+	end
 	local r, g, b = parseHexString(hex)
+	if hexRGBCacheCount < HEX_CACHE_MAX then
+		if r then
+			hexRGBCache[hex] = { r, g, b }
+		else
+			hexRGBCache[hex] = false
+		end
+		hexRGBCacheCount = hexRGBCacheCount + 1
+	end
+	return r, g, b
+end
+
+function ns.ParseHexRGB(hex, fallbackHex)
+	local r, g, b = getCachedHexRGB(hex)
 	if r then
 		return r, g, b
 	end
 	if fallbackHex then
-		local fr, fg, fb = parseHexString(fallbackHex)
+		local fr, fg, fb = getCachedHexRGB(fallbackHex)
 		if fr then
 			return fr, fg, fb
 		end
@@ -1540,6 +1627,7 @@ function ns.ResetDB()
 		end
 	end
 	if Settings and Settings.NotifyUpdate then
+		Settings.NotifyUpdate("OPANEL_enableFaneTabs_style")
 		Settings.NotifyUpdate("OPANEL_TAB_VIS_TARGET")
 		Settings.NotifyUpdate("OPANEL_TAB_VIS_MODE")
 		Settings.NotifyUpdate("OPANEL_LDB_EDIT_SLOT")
@@ -1577,6 +1665,9 @@ function ns.RegisterSettings()
 		return function()
 			previewOverrides[settingKey] = nil
 			applyTarget(target)
+			if settingKey == "enableFaneTabs" and Settings and Settings.NotifyUpdate then
+				Settings.NotifyUpdate("OPANEL_enableFaneTabs_style")
+			end
 		end
 	end
 
@@ -1708,6 +1799,34 @@ function ns.RegisterSettings()
 						if setting.SetValueChangedCallback then
 							setting:SetValueChangedCallback(onSettingChanged)
 						end
+					end
+				elseif entry.kind == "proxy_checkbox" and Settings.RegisterProxySetting and Settings.CreateCheckbox then
+					local function getVal()
+						return oPanelDB[key] == true
+					end
+					local function setVal(value)
+						local b = value and true or false
+						if oPanelDB[key] == b then
+							return
+						end
+						oPanelDB[key] = b
+						previewOverrides[key] = nil
+						if entry.syncVariable and Settings.NotifyUpdate then
+							Settings.NotifyUpdate(entry.syncVariable)
+						end
+						applyTarget(entry.apply)
+					end
+					local setting = Settings.RegisterProxySetting(
+						targetCategory,
+						entry.variable or (variable .. "_proxy"),
+						Settings.VarType.Boolean,
+						label,
+						defaultVal,
+						getVal,
+						setVal
+					)
+					if setting then
+						Settings.CreateCheckbox(targetCategory, setting, tooltip)
 					end
 				end
 			end

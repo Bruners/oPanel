@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.2.2
+### Added
+- **Glass Forever Docking Support (`Options -> AddOns -> oPanel -> Chat & Tabs`)**:
+  - Added `core\glass.lua` (loaded in `oPanel.toc`) and **Dock Glass Forever** (`dockGlass`) option to dock `GlassFrame` into `Left 1` with smooth expand/collapse height syncing, LDB bottom-inset awareness, `ChatFrame1EditBox` top anchoring, Damage Meter `Left 1` visibility toggling, and `PLAYER_LOGOUT` / undock `GlassDB` dimension restoration.
+  - Mirrored Glass Forever's active tab styles (`minimal`, `framed`, `solid`, `underline`, `pill`, `glossy`, `classic`), font, accent/text colors, sizing, live `/glass` config updates, and tab fade-out settings onto non-Glass oPanel tabs (`Damage Meter`, `Threat Meter`, and undocked `Combat Log`/`ChatFrame4` slot tabs), including `GeneralDockManager` fade sync when a meter owns `Left 1`.
+- **Optional Fane Tab Fading (`Options -> AddOns -> oPanel -> Styling -> Chat Tab Styling`)**:
+  - Added **Fade Tabs on Idle**, **Faded Tab Opacity** (`0–80%`), **Tab Fade Delay** (`0–10s`), and **Tab Fade Duration** (`0–2s`) for Fane-styled chat and meter tabs across docked, slot-managed, grouped solo, and floating windows while keeping alerting tabs visible.
+- **Complete Fane Disable / Blizzard Default Tabs**:
+  - Added a synced **Minimal Chat Tabs (Fane)** toggle in `Styling -> Chat Tab Styling` and upgraded meter tabs (`oPanelDamageMeterTab` / `oPanelSecondaryMeterTab`) to inherit `ChatTabArtTemplate` so disabling Fane restores Blizzard's native chat tab appearance cleanly across chat and meter tabs.
+
+### Changed & Optimized
+- Cached tab/frame/flash lookups, font state, and resolved Blizzard tab texture lists in `core/tabs.lua`, coalesced `FCFDock_UpdateTabs` hooks, guarded `UIFrameFadeRemoveFrame`, removed `pcall` overhead from `IsMouseOver`, and backed off idle fade polling when no managed tabs are active.
+- Cached `TabBridge` tab-to-frame lookups in `core/panel.lua`, guarded already-hidden native Glass layers in `core/glass.lua`, memoized `ns.ParseHexRGB` in `core/config.lua`, and removed Lua 5.2+ `table.unpack` fallback in `core/ldb.lua`.
+
 ## v2.1.1
 ### Fixed
 - **Omen / Omen Forever Docking**:

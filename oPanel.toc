@@ -15,4 +15,5 @@ core\damagemeter.lua
 core\tabs.lua
 core\xpbar.lua
 core\ldb.lua
+core\glass.lua
 core\panel.lua

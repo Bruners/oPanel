@@ -1399,6 +1399,55 @@ local function getChannelTabLabel(channelIdx)
 	return L.TAB_DAMAGE_METER or "Damage Meter"
 end
 
+local setBlizzardTabArt
+do
+	local BLIZZ_TAB_BG_KEYS = { "Left", "Middle", "Right" }
+	local BLIZZ_TAB_ACTIVE_KEYS = { "ActiveLeft", "ActiveMiddle", "ActiveRight" }
+	local BLIZZ_TAB_HIGHLIGHT_KEYS = { "HighlightLeft", "HighlightMiddle", "HighlightRight" }
+
+	setBlizzardTabArt = function(tab, show, selected)
+		local tint = DEFAULT_TAB_SELECTED_COLOR_TABLE
+		local r = (tint and tint.r) or 1
+		local g = (tint and tint.g) or 0.5
+		local b = (tint and tint.b) or 0.25
+
+		for i = 1, #BLIZZ_TAB_BG_KEYS do
+			local tex = tab[BLIZZ_TAB_BG_KEYS[i]]
+			if tex then
+				if show then
+					tex:SetAlpha(1)
+					tex:Show()
+				else
+					tex:Hide()
+				end
+			end
+		end
+		for i = 1, #BLIZZ_TAB_ACTIVE_KEYS do
+			local tex = tab[BLIZZ_TAB_ACTIVE_KEYS[i]]
+			if tex then
+				if show and selected then
+					tex:SetVertexColor(r, g, b)
+					tex:SetAlpha(1)
+					tex:Show()
+				else
+					tex:Hide()
+				end
+			end
+		end
+		for i = 1, #BLIZZ_TAB_HIGHLIGHT_KEYS do
+			local tex = tab[BLIZZ_TAB_HIGHLIGHT_KEYS[i]]
+			if tex then
+				if show then
+					tex:SetVertexColor(r, g, b)
+					tex:SetAlpha(1)
+				else
+					tex:SetAlpha(0)
+				end
+			end
+		end
+	end
+end
+
 function DM.EnsureTab(onClick, onEnter, onLeave, channelIdx)
 	local ch = getChannel(channelIdx)
 	if ch.tab then
@@ -1406,8 +1455,12 @@ function DM.EnsureTab(onClick, onEnter, onLeave, channelIdx)
 	end
 	local isSecondary = (ch.index == 2)
 	local frameName = isSecondary and "oPanelSecondaryMeterTab" or "oPanelDamageMeterTab"
-	local tab = CreateFrame("Button", frameName, UIParent)
+	local ok, tab = pcall(CreateFrame, "Button", frameName, UIParent, "ChatTabArtTemplate")
+	if not ok or not tab then
+		tab = CreateFrame("Button", frameName, UIParent)
+	end
 	tab.dmChannel = ch.index
+	tab:SetAlpha(1)
 	tab:SetHeight((ChatFrame1Tab and ChatFrame1Tab:GetHeight()) or 32)
 	tab:SetWidth(96)
 	tab:RegisterForClicks("LeftButtonUp")
@@ -1485,10 +1538,29 @@ function DM.StyleTab(isFaneEnabledFn, isTabSelectedFn, applyTabTextColorFn, appl
 		tab.Text:SetText(getChannelTabLabel(ch.index))
 	end
 
-	if isFaneEnabledFn() then
+	if ns.Glass and ns.Glass.IsTabStyleActive and ns.Glass.IsTabStyleActive() then
+		setBlizzardTabArt(tab, false, false)
+		if hideCustomBgFn then
+			hideCustomBgFn(tab)
+		end
 		if tab.fallbackBg then
 			tab.fallbackBg:Hide()
 		end
+		local managedAlpha = ns.Tabs and ns.Tabs.GetManagedTabAlpha and ns.Tabs.GetManagedTabAlpha(tab)
+		tab:SetAlpha(managedAlpha ~= nil and managedAlpha or 1)
+		ns.Glass.StyleTab(tab, isTabSelectedFn(tab), tab._glassHover == true, DM.GetManagedSlot(ch.index) ~= "left")
+		return
+	elseif ns.Glass and ns.Glass.ClearTabStyle then
+		ns.Glass.ClearTabStyle(tab)
+	end
+
+	if isFaneEnabledFn() then
+		setBlizzardTabArt(tab, false, false)
+		if tab.fallbackBg then
+			tab.fallbackBg:Hide()
+		end
+		local managedAlpha = ns.Tabs and ns.Tabs.GetManagedTabAlpha and ns.Tabs.GetManagedTabAlpha(tab)
+		tab:SetAlpha(managedAlpha ~= nil and managedAlpha or 1)
 		applyTabTextColorFn(tab)
 		local textW = tab.Text and tab.Text.GetStringWidth and tab.Text:GetStringWidth() or 64
 		tab:SetWidth(max(64, floor(textW + 24)))
@@ -1498,9 +1570,13 @@ function DM.StyleTab(isFaneEnabledFn, isTabSelectedFn, applyTabTextColorFn, appl
 		if hideCustomBgFn then
 			hideCustomBgFn(tab)
 		end
+		local hasBlizzArt = tab.Left ~= nil
 		if tab.fallbackBg then
-			tab.fallbackBg:Show()
+			tab.fallbackBg:SetShown(not hasBlizzArt)
 		end
+		local selected = isTabSelectedFn(tab)
+		setBlizzardTabArt(tab, hasBlizzArt, selected)
+		tab:SetAlpha((tab._glassHover or selected) and 1 or 0.65)
 		local fs = tab.Text
 		if fs then
 			local inherit = GameFontNormalSmall
@@ -1510,18 +1586,30 @@ function DM.StyleTab(isFaneEnabledFn, isTabSelectedFn, applyTabTextColorFn, appl
 					fs:SetFont(font, size, flags or "")
 				end
 			end
+			if fs.SetWidth then
+				fs:SetWidth(0)
+			end
 			local textW = fs.GetStringWidth and fs:GetStringWidth() or 64
 			tab:SetWidth(max(64, floor(textW + 24)))
 			fs:ClearAllPoints()
-			fs:SetPoint("TOPLEFT", tab, "TOPLEFT", 2, -6)
-			fs:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -2, 2)
+			if hasBlizzArt then
+				fs:SetPoint("CENTER", tab, "CENTER", 0, -5)
+			else
+				fs:SetPoint("TOPLEFT", tab, "TOPLEFT", 2, -6)
+				fs:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -2, 2)
+			end
 			if fs.SetJustifyH then
 				fs:SetJustifyH("CENTER")
 			end
 			if fs.SetJustifyV then
 				fs:SetJustifyV("MIDDLE")
 			end
-			if isTabSelectedFn(tab) then
+			if hasBlizzArt then
+				local nr = (NORMAL_FONT_COLOR and NORMAL_FONT_COLOR.r) or 1
+				local ng = (NORMAL_FONT_COLOR and NORMAL_FONT_COLOR.g) or 0.82
+				local nb = (NORMAL_FONT_COLOR and NORMAL_FONT_COLOR.b) or 0
+				fs:SetTextColor(nr, ng, nb)
+			elseif selected then
 				fs:SetTextColor(1, 0.82, 0)
 			else
 				fs:SetTextColor(0.75, 0.75, 0.75)

@@ -142,6 +142,7 @@ local getAllChatTabs = Tabs.GetAllChatTabs
 local applyTabTextColor = Tabs.ApplyTabTextColor
 local positionAllSlotTabs
 local getLDBPanelHeightBonus
+local getFrameNonLeftSlot
 
 local function targetHeightForState(expanded)
 	local db = getDB()
@@ -163,6 +164,9 @@ local function onAnimationUpdate(self, elapsed)
 	local mu = animDuration > 0 and min(1, animElapsed / animDuration) or 1
 	local curH = cosineInterpolation(animStartHeight, animTargetHeight, mu)
 	self:SetHeight(curH)
+	if ns.Glass and ns.Glass.OnPanelHeightChanged then
+		ns.Glass.OnPanelHeightChanged(curH, mu >= 1)
+	end
 	if animResizeViewport and uiVisible and WorldFrame then
 		WorldFrame:SetPoint("BOTTOMRIGHT", 0, max(0, curH - 8) * animScaleRatio)
 	end
@@ -235,6 +239,9 @@ function addon:SyncAfterSecureToggle(expanded)
 	if applyChatPositions then
 		applyChatPositions()
 	end
+	if ns.Glass and ns.Glass.OnPanelHeightChanged then
+		ns.Glass.OnPanelHeightChanged(targetHeightForState(isExpanded), true)
+	end
 end
 
 function addon:OnCombatToggleBlocked()
@@ -300,6 +307,9 @@ function addon:Toggle()
 	if animDuration <= 0 then
 		self:SetScript("OnUpdate", nil)
 		self:SetHeight(animTargetHeight)
+		if ns.Glass and ns.Glass.OnPanelHeightChanged then
+			ns.Glass.OnPanelHeightChanged(animTargetHeight, true)
+		end
 		if db.resizeViewport and uiVisible and applyViewport then
 			applyViewport()
 		end
@@ -414,22 +424,44 @@ local function applyChatChrome()
 	end
 
 	local hideChrome = getDB().hideChatChrome
+	local glassPresent = ns.Glass and ns.Glass.IsAddonPresent and ns.Glass.IsAddonPresent()
 	for _, cf in ipairs(getChatFrames()) do
-		local name = cf:GetName()
-		if name then
-			for _, suffix in pairs(CHAT_FRAME_TEXTURES) do
-				local region = _G[name .. suffix]
-				if region and region.Hide and region.Show then
-					ensureChromeHook(region)
-					if hideChrome then
-						region:Hide()
-						if region.SetAlpha then
-							region:SetAlpha(0)
+		if not (glassPresent and (cf == ChatFrame1 or cf.isDocked)) then
+			local name = cf:GetName()
+			if name then
+				for _, suffix in pairs(CHAT_FRAME_TEXTURES) do
+					local region = _G[name .. suffix]
+					if region and region.Hide and region.Show then
+						ensureChromeHook(region)
+						if hideChrome then
+							region:Hide()
+							if region.SetAlpha then
+								region:SetAlpha(0)
+							end
+						else
+							region:Show()
+							if region.SetAlpha then
+								region:SetAlpha(cf.oldAlpha or DEFAULT_CHATFRAME_ALPHA or 0.25)
+							end
 						end
-					else
-						region:Show()
-						if region.SetAlpha then
-							region:SetAlpha(cf.oldAlpha or DEFAULT_CHATFRAME_ALPHA or 0.25)
+					end
+				end
+			end
+			if glassPresent and getFrameNonLeftSlot(cf) ~= nil then
+				for _, bgKey in ipairs({ "leftBg", "centerBg", "rightBg" }) do
+					local region = cf[bgKey]
+					if region and region.Hide and region.Show then
+						ensureChromeHook(region)
+						if hideChrome then
+							region:Hide()
+							if region.SetAlpha then
+								region:SetAlpha(0)
+							end
+						else
+							region:Show()
+							if region.SetAlpha then
+								region:SetAlpha(1)
+							end
 						end
 					end
 				end
@@ -466,24 +498,27 @@ end
 
 local function applyChatScrollbars()
 	local hideScrollbars = getDB().hideChatScrollbars
+	local glassPresent = ns.Glass and ns.Glass.IsAddonPresent and ns.Glass.IsAddonPresent()
 	for _, cf in ipairs(getChatFrames()) do
-		local sbb = cf.ScrollToBottomButton
-		if sbb then
-			ensureScrollWidgetHook(sbb)
-			if hideScrollbars then
-				sbb:Hide()
+		if not (glassPresent and (cf == ChatFrame1 or cf.isDocked)) then
+			local sbb = cf.ScrollToBottomButton
+			if sbb then
+				ensureScrollWidgetHook(sbb)
+				if hideScrollbars then
+					sbb:Hide()
+				end
 			end
-		end
 
-		local sb = cf.ScrollBar
-		if sb then
-			ensureScrollWidgetHook(sb)
-			if hideScrollbars then
-				sb:Hide()
-			elseif FloatingChatFrame_UpdateScroll then
-				FloatingChatFrame_UpdateScroll(cf)
-			else
-				sb:Show()
+			local sb = cf.ScrollBar
+			if sb then
+				ensureScrollWidgetHook(sb)
+				if hideScrollbars then
+					sb:Hide()
+				elseif FloatingChatFrame_UpdateScroll then
+					FloatingChatFrame_UpdateScroll(cf)
+				else
+					sb:Show()
+				end
 			end
 		end
 	end
@@ -601,7 +636,7 @@ getLDBPanelHeightBonus = function()
 	return 0
 end
 
-local function getFrameNonLeftSlot(frame)
+getFrameNonLeftSlot = function(frame)
 	if not frame then
 		return nil
 	end
@@ -878,7 +913,12 @@ do
 
 		local anchorCh = DM.GetChannelForWindow and DM.GetChannelForWindow(anchorRef)
 		local dmTopInset = (anchorCh and DM.GetTopInset) and DM.GetTopInset(anchorRef, not isExpanded, anchorCh) or 0
-		local tabOffsetY = anchorCh and (dmTopInset - 3) or 3
+		local tabOffsetY
+		if ns.Glass and ns.Glass.IsTabStyleActive and ns.Glass.IsTabStyleActive() then
+			tabOffsetY = anchorCh and (dmTopInset + (isExpanded and -1 or 1)) or (isExpanded and 5 or 7)
+		else
+			tabOffsetY = anchorCh and (dmTopInset - 3) or 3
+		end
 		local prevTab = nil
 		for i = 1, #frames do
 			local t = getTabForSlotFrame(frames[i])
@@ -1102,6 +1142,8 @@ local function applySlotTabStateSingle(only, slot, ch)
 				if styleDamageMeterTab then
 					styleDamageMeterTab(ch)
 				end
+			elseif ns.Glass and ns.Glass.IsTabStyleActive and ns.Glass.IsTabStyleActive() then
+				ns.Glass.SyncExternalChatTab(tab, not soloHiddenFrames[only], true)
 			elseif isFaneEnabled and isFaneEnabled() then
 				if applyTabTextColor then
 					applyTabTextColor(tab)
@@ -1207,16 +1249,21 @@ end
 local leftMetersScratch = { {}, {} }
 
 local function applyLeftDamageMeterStateBody(leftMeters, count)
+	local glassDocked = ns.Glass and ns.Glass.IsDocked and ns.Glass.IsDocked()
 	if leftActiveMeter ~= nil then
-		local selectedLeft = (GENERAL_CHAT_DOCK and FCFDock_GetSelectedWindow and FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)) or ChatFrame1
-		if selectedLeft and selectedLeft ~= leftHiddenChatFrame then
-			if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
-				leftHiddenChatFrame:Show()
+		if glassDocked then
+			ns.Glass.SetVisible(false)
+		else
+			local selectedLeft = (GENERAL_CHAT_DOCK and FCFDock_GetSelectedWindow and FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)) or ChatFrame1
+			if selectedLeft and selectedLeft ~= leftHiddenChatFrame then
+				if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
+					leftHiddenChatFrame:Show()
+				end
+				leftHiddenChatFrame = selectedLeft
 			end
-			leftHiddenChatFrame = selectedLeft
-		end
-		if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
-			leftHiddenChatFrame:Hide()
+			if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
+				leftHiddenChatFrame:Hide()
+			end
 		end
 		local qbf = getCombatLogQuickButtonFrame()
 		if qbf then
@@ -1250,7 +1297,9 @@ local function applyLeftDamageMeterStateBody(leftMeters, count)
 				pendingLayout = true
 			end
 		end
-		if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
+		if glassDocked then
+			ns.Glass.SetVisible(true)
+		elseif leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
 			leftHiddenChatFrame:Show()
 		end
 		leftHiddenChatFrame = nil
@@ -1281,7 +1330,9 @@ local function applyLeftDamageMeterState()
 	if count == 0 then
 		if leftActiveMeter ~= nil or leftHiddenChatFrame then
 			leftActiveMeter = nil
-			if leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
+			if ns.Glass and ns.Glass.IsDocked and ns.Glass.IsDocked() then
+				ns.Glass.SetVisible(true)
+			elseif leftHiddenChatFrame and canModifyFrameNow(leftHiddenChatFrame) then
 				leftHiddenChatFrame:Show()
 			end
 			leftHiddenChatFrame = nil
@@ -1421,6 +1472,10 @@ local function restoreDamageMeter(channelIdx)
 			leftHiddenChatFrame:Show()
 		end
 		leftHiddenChatFrame = nil
+	end
+	if (channelIdx == nil or (getDamageMeterManagedSlot(1) ~= "left" and getDamageMeterManagedSlot(2) ~= "left"))
+		and ns.Glass and ns.Glass.IsDocked and ns.Glass.IsDocked() then
+		ns.Glass.SetVisible(true)
 	end
 	if DM.Restore(sharedSlotHidden, channelIdx) then
 		pendingLayout = true
@@ -1607,7 +1662,16 @@ local function applyChatPositionsBody(db)
 		FCF_DockFrame(ChatFrame2, 2, false)
 	end
 
-	if ChatFrame1 then
+	local glassPresent = ns.Glass and ns.Glass.IsAddonPresent and ns.Glass.IsAddonPresent()
+	if glassPresent then
+		if ns.Glass.IsDocked() then
+			local leftLdbInset = getLDBBottomInset("left")
+			local leftBottomOffset = (leftLdbInset > 0) and (6 + leftLdbInset) or 8
+			ns.Glass.Apply(addon, getSlotWidth("left"), addon:GetHeight() or targetHeightForState(isExpanded), leftBottomOffset, isExpanded)
+		else
+			ns.Glass.Restore()
+		end
+	elseif ChatFrame1 then
 		local leftLdbInset = getLDBBottomInset("left")
 		anchorChatFrame(ChatFrame1, "LEFT", 28, getSlotWidth("left"), nil, (leftLdbInset > 0) and (6 + leftLdbInset) or 8)
 	end
@@ -1685,7 +1749,7 @@ local function applyChatPositionsBody(db)
 		end
 	end
 
-	applyChatFrameLock(ChatFrame1, true)
+	applyChatFrameLock(ChatFrame1, not glassPresent)
 	applyChatFrameLock(ChatFrame2, db.combatLogAnchor ~= "none")
 	applyChatFrameLock(ChatFrame4, db.chatFrame4Anchor ~= "none")
 
@@ -1723,6 +1787,13 @@ applyChatPositions = function()
 			ns.ApplyTabStyle()
 		end
 	end
+end
+
+if ns.Glass and ns.Glass.SetApplyCallback then
+	ns.Glass.SetApplyCallback(applyChatPositions)
+end
+if ns.Glass and ns.Glass.SetTabStyleCallback then
+	ns.Glass.SetTabStyleCallback(ns.ApplyTabStyle)
 end
 
 applyViewport = function()
@@ -1865,7 +1936,11 @@ end
 applyEditBoxPosition = function()
 	ensureCombatLogEditBoxGuard()
 	local db = getDB()
+	local glassDocked = ns.Glass and ns.Glass.IsDocked and ns.Glass.IsDocked()
 	if not db.editBoxOnTop and not wasEditBoxOnTop then
+		if glassDocked then
+			ns.Glass.ApplyEditBoxPosition(false)
+		end
 		return
 	end
 	if InCombatLockdown() then
@@ -1873,12 +1948,16 @@ applyEditBoxPosition = function()
 		return
 	end
 
+	if glassDocked then
+		ns.Glass.ApplyEditBoxPosition(db.editBoxOnTop == true)
+	end
+
 	if db.editBoxOnTop then
 		wasEditBoxOnTop = true
 		for _, cf in ipairs(getChatFrames()) do
 			local name = cf:GetName()
 			local editBox = cf.editBox or (name and _G[name .. "EditBox"])
-			if editBox then
+			if editBox and not (glassDocked and editBox == _G.ChatFrame1EditBox) then
 				ensureEditBoxHook(editBox)
 				if not origEditBoxPoints[editBox] then
 					local saved = {}
@@ -1903,7 +1982,7 @@ applyEditBoxPosition = function()
 			local name = cf:GetName()
 			local editBox = cf.editBox or (name and _G[name .. "EditBox"])
 			local saved = editBox and origEditBoxPoints[editBox]
-			if editBox and saved then
+			if editBox and saved and not (glassDocked and editBox == _G.ChatFrame1EditBox) then
 				editBox:ClearAllPoints()
 				if #saved > 0 then
 					for _, pt in ipairs(saved) do
@@ -1922,6 +2001,32 @@ applyEditBoxPosition = function()
 			end
 		end
 	end
+end
+
+do
+local tabFrameCache = newWeakKeyTable()
+
+local function getChatFrameForTab(tab)
+	if not tab then
+		return nil
+	end
+	local direct = tab.chatFrame
+	if direct then
+		tabFrameCache[tab] = direct
+		return direct
+	end
+	local cached = tabFrameCache[tab]
+	if cached ~= nil then
+		return cached or nil
+	end
+	local id = tab.GetID and tab:GetID()
+	local cf = id and _G["ChatFrame" .. id]
+	if cf then
+		tabFrameCache[tab] = cf
+		return cf
+	end
+	tabFrameCache[tab] = false
+	return nil
 end
 
 ns.TabBridge = {
@@ -1955,6 +2060,24 @@ ns.TabBridge = {
 	getSlotSelected = function(slot)
 		return slotSelected[slot]
 	end,
+	isChatTabManagedInSlot = function(tab)
+		local cf = getChatFrameForTab(tab)
+		return cf ~= nil and getFrameNonLeftSlot(cf) ~= nil
+	end,
+	isChatTabSelected = function(tab)
+		local cf = getChatFrameForTab(tab)
+		if not cf then
+			return false
+		end
+		local shared, slot = isFrameInSharedSlot(cf)
+		if shared and slot then
+			return cf == slotSelected[slot]
+		end
+		if slot then
+			return not soloHiddenFrames[cf]
+		end
+		return false
+	end,
 	onDamageMeterTabClick = function(channelIdx)
 		local ch = channelIdx or 1
 		local dmSlot = getDamageMeterManagedSlot(ch)
@@ -1985,7 +2108,15 @@ ns.TabBridge = {
 			positionAllSlotTabs()
 		end
 	end,
+	getSlotFrames = getSlotFrames,
+	getTabForSlotFrame = getTabForSlotFrame,
+	isGroupedSoloSlot = function(slot)
+		return isGroupedSoloSlot(slot, getSlotFrames(slot))
+	end,
+	getCombatLogQuickButtonFrame = getCombatLogQuickButtonFrame,
+	getDamageMeterWindow = getDamageMeterWindow,
 }
+end
 
 do
 local function onArtRegionShow(self)
@@ -2501,7 +2632,11 @@ local function installHooks()
 					end
 				end
 			end
-			if isFaneEnabled() then
+			if ns.Glass and ns.Glass.IsTabStyleActive and ns.Glass.IsTabStyleActive() then
+				if ns.ApplyTabStyle then
+					ns.ApplyTabStyle()
+				end
+			elseif isFaneEnabled() then
 				for _, t in ipairs(getAllChatTabs()) do
 					applyTabTextColor(t)
 				end
@@ -2629,6 +2764,9 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 		if C_Timer and C_Timer.After then
 			C_Timer.After(0, ns.ApplySettings)
 		end
+		if ns.Glass and ns.Glass.SchedulePostLoginSync then
+			ns.Glass.SchedulePostLoginSync()
+		end
 	elseif event == "EDIT_MODE_LAYOUTS_UPDATED" then
 		applyChatChrome()
 		applyChatScrollbars()
@@ -2656,6 +2794,9 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 			animResizeViewport = false
 			self:SetScript("OnUpdate", nil)
 			self:SetHeight(animTargetHeight)
+			if ns.Glass and ns.Glass.OnPanelHeightChanged then
+				ns.Glass.OnPanelHeightChanged(animTargetHeight, true)
+			end
 			if getDB().resizeViewport and uiVisible then
 				applyViewport()
 			end
