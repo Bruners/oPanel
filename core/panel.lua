@@ -59,6 +59,10 @@ local animTargetHeight = ns.DEFAULTS.collapsedHeight
 local animDuration = 0.35
 local animScaleRatio = 1
 local animResizeViewport = false
+local animTopMode = false
+local animEdgeAdj = -8
+local lastGradKey = nil
+local origDockPoints = nil
 
 local uiVisible = true
 local pendingLayout = false
@@ -169,7 +173,11 @@ local function onAnimationUpdate(self, elapsed)
 		ns.Glass.OnPanelHeightChanged(curH, mu >= 1)
 	end
 	if animResizeViewport and uiVisible and WorldFrame then
-		WorldFrame:SetPoint("BOTTOMRIGHT", 0, max(0, curH - 8) * animScaleRatio)
+		if animTopMode then
+			WorldFrame:SetPoint("TOPLEFT", 0, -max(0, curH + animEdgeAdj) * animScaleRatio)
+		else
+			WorldFrame:SetPoint("BOTTOMRIGHT", 0, max(0, curH + animEdgeAdj) * animScaleRatio)
+		end
 	end
 	if mu >= 1 then
 		self:SetScript("OnUpdate", nil)
@@ -193,6 +201,31 @@ addon:SetFrameStrata("BACKGROUND")
 
 addon:RegisterForClicks("LeftButtonUp")
 
+local function getEdgeAdjustment(db)
+	local edgeOff = db.panelEdgeOffset or 0
+	return (edgeOff > 0) and (edgeOff - 3) or -8
+end
+
+--- Apply or update oPanel's root screen-edge anchor when position or offset changes.
+--- @param db table Active SavedVariables or defaults table
+function addon:ApplyRootAnchor(db)
+	local pos = (db.panelPosition == "top") and "top" or "bottom"
+	local edgeOff = db.panelEdgeOffset or 0
+	if self._lastAnchorPos == pos and self._lastAnchorEdgeOff == edgeOff then
+		return
+	end
+	self._lastAnchorPos = pos
+	self._lastAnchorEdgeOff = edgeOff
+	self:ClearAllPoints()
+	self:SetPoint("LEFT", UIParent, "LEFT", -25, 0)
+	self:SetPoint("RIGHT", UIParent, "RIGHT", 25, 0)
+	if pos == "top" then
+		self:SetPoint("TOP", UIParent, "TOP", 0, (edgeOff > 0) and -edgeOff or 5)
+	else
+		self:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, (edgeOff > 0) and edgeOff or -5)
+	end
+end
+
 syncSecureAttributes = function()
 	if InCombatLockdown() then
 		pendingSecureSync = true
@@ -209,20 +242,23 @@ syncSecureAttributes = function()
 		end
 	end
 
+	local db = getDB()
+	local edgeAdj = getEdgeAdjustment(db)
 	local collapsedH = targetHeightForState(false)
 	local expandedH = targetHeightForState(true)
 	local uiScale = addon:GetEffectiveScale() or UIParent:GetEffectiveScale() or 1
 	local wfScale = (WorldFrame and WorldFrame:GetEffectiveScale()) or 1
 	local scaleRatio = uiScale / wfScale
-	local collapsedWorld = max(0, collapsedH - 8) * scaleRatio
-	local expandedWorld = max(0, expandedH - 8) * scaleRatio
+	local collapsedWorld = max(0, collapsedH + edgeAdj) * scaleRatio
+	local expandedWorld = max(0, expandedH + edgeAdj) * scaleRatio
 
 	addon:SetAttribute("opanel-expanded", isExpanded and true or false)
 	addon:SetAttribute("opanel-collapsed-h", collapsedH)
 	addon:SetAttribute("opanel-expanded-h", expandedH)
 	addon:SetAttribute("opanel-collapsed-world", collapsedWorld)
 	addon:SetAttribute("opanel-expanded-world", expandedWorld)
-	addon:SetAttribute("opanel-resize", (getDB().resizeViewport and uiVisible) and true or false)
+	addon:SetAttribute("opanel-resize", (db.resizeViewport and uiVisible) and true or false)
+	addon:SetAttribute("opanel-top", (db.panelPosition == "top") and true or false)
 end
 
 function addon:SyncAfterSecureToggle(expanded)
@@ -273,11 +309,16 @@ addon:SetAttribute("_ondoubleclick", [[
 			self:SetHeight(targetH)
 		end
 		if resize and wf then
-			local bottomWorld = expanded and self:GetAttribute("opanel-expanded-world") or self:GetAttribute("opanel-collapsed-world")
-			if bottomWorld then
+			local edgeWorld = expanded and self:GetAttribute("opanel-expanded-world") or self:GetAttribute("opanel-collapsed-world")
+			if edgeWorld then
 				wf:ClearAllPoints()
-				wf:SetPoint("TOPLEFT", nil, "TOPLEFT", 0, 0)
-				wf:SetPoint("BOTTOMRIGHT", nil, "BOTTOMRIGHT", 0, bottomWorld)
+				if self:GetAttribute("opanel-top") then
+					wf:SetPoint("TOPLEFT", nil, "TOPLEFT", 0, -edgeWorld)
+					wf:SetPoint("BOTTOMRIGHT", nil, "BOTTOMRIGHT", 0, 0)
+				else
+					wf:SetPoint("TOPLEFT", nil, "TOPLEFT", 0, 0)
+					wf:SetPoint("BOTTOMRIGHT", nil, "BOTTOMRIGHT", 0, edgeWorld)
+				end
 			end
 		end
 		self:CallMethod("SyncAfterSecureToggle", expanded)
@@ -323,6 +364,8 @@ function addon:Toggle()
 
 	animStartHeight = self:GetHeight() or targetHeightForState(not isExpanded)
 	animElapsed = 0
+	animTopMode = (db.panelPosition == "top")
+	animEdgeAdj = getEdgeAdjustment(db)
 	animResizeViewport = (db.resizeViewport and uiVisible and WorldFrame ~= nil and not (InCombatLockdown() and WorldFrame.IsProtected and WorldFrame:IsProtected())) and true or false
 	if animResizeViewport then
 		if WorldFrame.IsUserPlaced and WorldFrame:IsUserPlaced() then
@@ -332,8 +375,13 @@ function addon:Toggle()
 		local wfScale = WorldFrame:GetEffectiveScale() or 1
 		animScaleRatio = uiScale / wfScale
 		WorldFrame:ClearAllPoints()
-		WorldFrame:SetPoint("TOPLEFT", 0, 0)
-		WorldFrame:SetPoint("BOTTOMRIGHT", 0, max(0, animStartHeight - 8) * animScaleRatio)
+		if animTopMode then
+			WorldFrame:SetPoint("TOPLEFT", 0, -max(0, animStartHeight + animEdgeAdj) * animScaleRatio)
+			WorldFrame:SetPoint("BOTTOMRIGHT", 0, 0)
+		else
+			WorldFrame:SetPoint("TOPLEFT", 0, 0)
+			WorldFrame:SetPoint("BOTTOMRIGHT", 0, max(0, animStartHeight + animEdgeAdj) * animScaleRatio)
+		end
 	end
 	self:SetScript("OnUpdate", onAnimationUpdate)
 end
@@ -870,6 +918,7 @@ do
 		if not frames or #frames == 0 then
 			return
 		end
+		local onTop = (getDB().panelPosition == "top")
 		local isShared = (#frames >= 2)
 		if isGroupedSoloSlot(slot, frames) then
 			local tab = getTabForSlotFrame(frames[1])
@@ -877,7 +926,11 @@ do
 				local anchorTab = (slot == "left2") and getRightmostLeftTab() or getRightmostSlotTab("right")
 				if anchorTab and anchorTab ~= tab then
 					tab:ClearAllPoints()
-					tab:SetPoint("BOTTOMLEFT", anchorTab, "BOTTOMRIGHT", 0, 0)
+					if onTop then
+						tab:SetPoint("TOPLEFT", anchorTab, "TOPRIGHT", 0, 0)
+					else
+						tab:SetPoint("BOTTOMLEFT", anchorTab, "BOTTOMRIGHT", 0, 0)
+					end
 					return
 				end
 			end
@@ -889,7 +942,10 @@ do
 			if solo == ChatFrame2 and ChatFrame2Tab and not suppressedTabs[ChatFrame2Tab] then
 				if ChatFrame2.isDocked == false and isCombatLogManagedByPanel() then
 					if (getDB().combatLogAnchor == slot) then
-						if not isExpanded or slotSelected[slot] then
+						if onTop then
+							ChatFrame2Tab:ClearAllPoints()
+							ChatFrame2Tab:SetPoint("TOPLEFT", ChatFrame2, "BOTTOMLEFT", 0, -3)
+						elseif not isExpanded or slotSelected[slot] then
 							ChatFrame2Tab:ClearAllPoints()
 							ChatFrame2Tab:SetPoint("BOTTOMLEFT", ChatFrame2, "TOPLEFT", 0, 3)
 						elseif FCF_SetTabPosition then
@@ -897,8 +953,13 @@ do
 						end
 					end
 				end
-			elseif solo == ChatFrame4 and ChatFrame4Tab and not suppressedTabs[ChatFrame4Tab] and FCF_SetTabPosition then
-				FCF_SetTabPosition(ChatFrame4, 0)
+			elseif solo == ChatFrame4 and ChatFrame4Tab and not suppressedTabs[ChatFrame4Tab] then
+				if onTop then
+					ChatFrame4Tab:ClearAllPoints()
+					ChatFrame4Tab:SetPoint("TOPLEFT", ChatFrame4, "BOTTOMLEFT", 0, -3)
+				elseif FCF_SetTabPosition then
+					FCF_SetTabPosition(ChatFrame4, 0)
+				end
 			end
 			return
 		end
@@ -917,12 +978,16 @@ do
 		end
 
 		local anchorCh = DM.GetChannelForWindow and DM.GetChannelForWindow(anchorRef)
-		local dmTopInset = (anchorCh and DM.GetTopInset) and DM.GetTopInset(anchorRef, not isExpanded, anchorCh) or 0
+		local dmTopInset = (not onTop and anchorCh and DM.GetTopInset) and DM.GetTopInset(anchorRef, not isExpanded, anchorCh) or 0
 		local tabOffsetY
 		if ns.Glass and ns.Glass.IsTabStyleActive and ns.Glass.IsTabStyleActive() then
-			tabOffsetY = anchorCh and (dmTopInset + (isExpanded and -1 or 1)) or (isExpanded and 5 or 7)
+			if onTop then
+				tabOffsetY = isExpanded and 5 or 7
+			else
+				tabOffsetY = anchorCh and (dmTopInset + (isExpanded and -1 or 1)) or (isExpanded and 5 or 7)
+			end
 		else
-			tabOffsetY = anchorCh and (dmTopInset - 3) or 3
+			tabOffsetY = (not onTop and anchorCh) and (dmTopInset - 3) or 3
 		end
 		local prevTab = nil
 		for i = 1, #frames do
@@ -930,9 +995,17 @@ do
 			if t and not suppressedTabs[t] then
 				t:ClearAllPoints()
 				if not prevTab then
-					t:SetPoint("BOTTOMLEFT", anchorRef, "TOPLEFT", 0, tabOffsetY)
+					if onTop then
+						t:SetPoint("TOPLEFT", anchorRef, "BOTTOMLEFT", 0, -tabOffsetY)
+					else
+						t:SetPoint("BOTTOMLEFT", anchorRef, "TOPLEFT", 0, tabOffsetY)
+					end
 				else
-					t:SetPoint("BOTTOMLEFT", prevTab, "BOTTOMRIGHT", 0, 0)
+					if onTop then
+						t:SetPoint("TOPLEFT", prevTab, "TOPRIGHT", 0, 0)
+					else
+						t:SetPoint("BOTTOMLEFT", prevTab, "BOTTOMRIGHT", 0, 0)
+					end
 				end
 				prevTab = t
 			end
@@ -1033,6 +1106,7 @@ applyCombatLogQuickButtons = function()
 	local clFrames = getSlotFrames(clSlot)
 	local clGrouped = isGroupedSoloSlot(clSlot, clFrames)
 	local qbf = getCombatLogQuickButtonFrame()
+	local onTop = (getDB().panelPosition == "top")
 	if shouldHideCombatLogQuickButtons() then
 		if qbf then
 			qbf:Hide()
@@ -1041,7 +1115,11 @@ applyCombatLogQuickButtons = function()
 			positionSlotTabs(clSlot)
 		elseif ChatFrame2Tab and ChatFrame2 and not suppressedTabs[ChatFrame2Tab] then
 			ChatFrame2Tab:ClearAllPoints()
-			ChatFrame2Tab:SetPoint("BOTTOMLEFT", ChatFrame2, "TOPLEFT", 0, 3)
+			if onTop then
+				ChatFrame2Tab:SetPoint("TOPLEFT", ChatFrame2, "BOTTOMLEFT", 0, -3)
+			else
+				ChatFrame2Tab:SetPoint("BOTTOMLEFT", ChatFrame2, "TOPLEFT", 0, 3)
+			end
 		end
 	else
 		if qbf and ChatFrame2 and ChatFrame2:IsShown() then
@@ -1052,8 +1130,13 @@ applyCombatLogQuickButtons = function()
 		end
 		if isSlotTabbed(clSlot) or clGrouped then
 			positionSlotTabs(clSlot)
-		elseif ChatFrame2 and FCF_SetTabPosition and not suppressedTabs[ChatFrame2Tab] then
-			FCF_SetTabPosition(ChatFrame2, 0)
+		elseif ChatFrame2 and not suppressedTabs[ChatFrame2Tab] then
+			if onTop and ChatFrame2Tab then
+				ChatFrame2Tab:ClearAllPoints()
+				ChatFrame2Tab:SetPoint("TOPLEFT", ChatFrame2, "BOTTOMLEFT", 0, -3)
+			elseif FCF_SetTabPosition then
+				FCF_SetTabPosition(ChatFrame2, 0)
+			end
 		end
 	end
 end
@@ -1558,15 +1641,34 @@ local function anchorChatFrameSlot(cf, slot, topOffset)
 	if not cfg then
 		return false
 	end
+	local db = getDB()
 	local ldbInset = getLDBBottomInset(slot)
-	anchorChatFrame(cf, cfg.point, cfg.offset, getSlotWidth(slot), topOffset, (ldbInset > 0) and (6 + ldbInset) or 8)
+	local pad = db.panelContentPadding or 0
+	local onTop = (db.panelPosition == "top")
+	local topBleedPad = (onTop and (db.panelEdgeOffset or 0) == 0) and 4 or 0
+	if onTop then
+		anchorChatFrame(cf, cfg.point, cfg.offset, getSlotWidth(slot), (topOffset or -6) - topBleedPad - pad - ldbInset, 8 + pad)
+	else
+		anchorChatFrame(cf, cfg.point, cfg.offset, getSlotWidth(slot), (topOffset or -6) - pad, ((ldbInset > 0) and (6 + ldbInset) or 8) + pad)
+	end
 	return true
 end
 
 local function anchorDamageMeterSlot(dmWindow, slot, width, channelIdx)
+	local db = getDB()
 	local ldbInset = getLDBBottomInset(slot)
-	local bottomOffset = (ldbInset > 0) and (5 + ldbInset) or 4
-	local anchored, deferred = DM.AnchorToSlot(addon, dmWindow, slot, width, ANCHOR_SLOTS, sharedSlotHidden, bottomOffset, channelIdx)
+	local pad = db.panelContentPadding or 0
+	local onTop = (db.panelPosition == "top")
+	local topBleedPad = (onTop and (db.panelEdgeOffset or 0) == 0) and 4 or 0
+	local bottomOffset, extraTopOffset
+	if onTop then
+		bottomOffset = 4 + pad
+		extraTopOffset = ((ldbInset > 0) and (5 + ldbInset) or 0) + topBleedPad + pad
+	else
+		bottomOffset = ((ldbInset > 0) and (5 + ldbInset) or 4) + pad
+		extraTopOffset = pad
+	end
+	local anchored, deferred = DM.AnchorToSlot(addon, dmWindow, slot, width, ANCHOR_SLOTS, sharedSlotHidden, bottomOffset, channelIdx, extraTopOffset)
 	if deferred then
 		pendingLayout = true
 	end
@@ -1667,12 +1769,15 @@ local function applyChatPositionsBody(db)
 		FCF_DockFrame(ChatFrame2, 2, false)
 	end
 
+	local pad = db.panelContentPadding or 0
+	local onTop = (db.panelPosition == "top")
+	local topBleedPad = (onTop and (db.panelEdgeOffset or 0) == 0) and 4 or 0
 	local glassPresent = ns.Glass and ns.Glass.IsAddonPresent and ns.Glass.IsAddonPresent()
 	if glassPresent then
 		if ns.Glass.IsDocked() then
 			local leftLdbInset = getLDBBottomInset("left")
-			local leftBottomOffset = (leftLdbInset > 0) and (6 + leftLdbInset) or 8
-			ns.Glass.Apply(addon, getSlotWidth("left"), addon:GetHeight() or targetHeightForState(isExpanded), leftBottomOffset, isExpanded)
+			local leftEdgeOffset = ((leftLdbInset > 0) and (6 + leftLdbInset) or 8) + topBleedPad + pad
+			ns.Glass.Apply(addon, getSlotWidth("left"), addon:GetHeight() or targetHeightForState(isExpanded), leftEdgeOffset, isExpanded)
 		else
 			ns.Glass.Restore()
 		end
@@ -1688,7 +1793,55 @@ local function applyChatPositionsBody(db)
 			local rightInset = db.hideChatScrollbars and 40 or 52
 			chatW = max(120, chatW - rightInset)
 		end
-		anchorChatFrame(ChatFrame1, "LEFT", leftOffset, chatW, nil, (leftLdbInset > 0) and (6 + leftLdbInset) or 8)
+		if onTop then
+			local topOff = -((leftLdbInset > 0 and (6 + leftLdbInset) or 6) + topBleedPad + pad)
+			anchorChatFrame(ChatFrame1, "LEFT", leftOffset, chatW, topOff, 8 + pad)
+		else
+			anchorChatFrame(ChatFrame1, "LEFT", leftOffset, chatW, -(6 + pad), ((leftLdbInset > 0) and (6 + leftLdbInset) or 8) + pad)
+		end
+		if GENERAL_CHAT_DOCK and not InCombatLockdown() then
+			if onTop then
+				if not origDockPoints and GENERAL_CHAT_DOCK.GetNumPoints and GENERAL_CHAT_DOCK.GetPoint then
+					local pts = {}
+					local numPts = GENERAL_CHAT_DOCK:GetNumPoints() or 0
+					for i = 1, numPts do
+						pts[i] = { GENERAL_CHAT_DOCK:GetPoint(i) }
+					end
+					origDockPoints = pts
+				end
+				local needDockAnchor = true
+				if GENERAL_CHAT_DOCK.GetNumPoints and GENERAL_CHAT_DOCK.GetPoint and GENERAL_CHAT_DOCK:GetNumPoints() == 2 then
+					local hasLeft, hasRight = false, false
+					for i = 1, 2 do
+						local pt, relTo, relPt, x, y = GENERAL_CHAT_DOCK:GetPoint(i)
+						if not (issecretvalue and (issecretvalue(x) or issecretvalue(y)))
+							and relTo == ChatFrame1
+							and math.abs(x or 0) <= 0.25 and math.abs((y or 0) + 3) <= 0.25 then
+							if pt == "TOPLEFT" and relPt == "BOTTOMLEFT" then
+								hasLeft = true
+							elseif pt == "TOPRIGHT" and relPt == "BOTTOMRIGHT" then
+								hasRight = true
+							end
+						end
+					end
+					if hasLeft and hasRight then
+						needDockAnchor = false
+					end
+				end
+				if needDockAnchor then
+					GENERAL_CHAT_DOCK:ClearAllPoints()
+					GENERAL_CHAT_DOCK:SetPoint("TOPLEFT", ChatFrame1, "BOTTOMLEFT", 0, -3)
+					GENERAL_CHAT_DOCK:SetPoint("TOPRIGHT", ChatFrame1, "BOTTOMRIGHT", 0, -3)
+				end
+			elseif origDockPoints then
+				GENERAL_CHAT_DOCK:ClearAllPoints()
+				for i = 1, #origDockPoints do
+					local pt = origDockPoints[i]
+					GENERAL_CHAT_DOCK:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
+				end
+				origDockPoints = nil
+			end
+		end
 		if FloatingChatFrame_UpdateBackgroundAnchors then
 			FloatingChatFrame_UpdateBackgroundAnchors(ChatFrame1)
 		end
@@ -1834,13 +1987,18 @@ applyViewport = function()
 
 	if db.resizeViewport and uiVisible then
 		local panelHeight = addon:GetHeight() or targetHeightForState(isExpanded)
-		local bottomUI = max(0, panelHeight - 8)
+		local edgeUI = max(0, panelHeight + getEdgeAdjustment(db))
 		local uiScale = addon:GetEffectiveScale() or UIParent:GetEffectiveScale() or 1
 		local wfScale = WorldFrame:GetEffectiveScale() or 1
-		local bottomWorld = bottomUI * (uiScale / wfScale)
+		local edgeWorld = edgeUI * (uiScale / wfScale)
 
-		WorldFrame:SetPoint("TOPLEFT", 0, 0)
-		WorldFrame:SetPoint("BOTTOMRIGHT", 0, bottomWorld)
+		if db.panelPosition == "top" then
+			WorldFrame:SetPoint("TOPLEFT", 0, -edgeWorld)
+			WorldFrame:SetPoint("BOTTOMRIGHT", 0, 0)
+		else
+			WorldFrame:SetPoint("TOPLEFT", 0, 0)
+			WorldFrame:SetPoint("BOTTOMRIGHT", 0, edgeWorld)
+		end
 	else
 		WorldFrame:SetAllPoints()
 	end
@@ -1989,8 +2147,13 @@ applyEditBoxPosition = function()
 					origEditBoxPoints[editBox] = saved
 				end
 				editBox:ClearAllPoints()
-				editBox:SetPoint("BOTTOMLEFT", cf, "TOPLEFT", -5, 2)
-				editBox:SetPoint("BOTTOMRIGHT", cf, "TOPRIGHT", 5, 2)
+				if db.panelPosition == "top" then
+					editBox:SetPoint("TOPLEFT", cf, "BOTTOMLEFT", -5, -24)
+					editBox:SetPoint("TOPRIGHT", cf, "BOTTOMRIGHT", 5, -24)
+				else
+					editBox:SetPoint("BOTTOMLEFT", cf, "TOPLEFT", -5, 2)
+					editBox:SetPoint("BOTTOMRIGHT", cf, "TOPRIGHT", 5, 2)
+				end
 				if editBox ~= ACTIVE_CHAT_EDIT_BOX and not editBox:HasFocus() then
 					editBox:Hide()
 				end
@@ -2373,11 +2536,6 @@ local function applyPanelStyle()
 		bg:ClearAllPoints()
 		bg:SetPoint("TOPLEFT", addon, "TOPLEFT", inset, -inset)
 		bg:SetPoint("BOTTOMRIGHT", addon, "BOTTOMRIGHT", -inset, inset)
-		fade:ClearAllPoints()
-		fade:SetPoint("TOP", addon, "TOP", 0, -inset)
-		fade:SetPoint("LEFT", addon, "LEFT", inset, 0)
-		fade:SetPoint("RIGHT", addon, "RIGHT", -inset, 0)
-		fade:SetPoint("BOTTOM", addon, "BOTTOM", 0, -25)
 	end
 
 	if ns.IsSolidTexture and ns.IsSolidTexture(bgFile) then
@@ -2453,6 +2611,23 @@ local function applyPanelStyle()
 	end
 
 	if getStyleVal("panelGradientEnabled") then
+		local db = getDB()
+		local onTop = (db.panelPosition == "top")
+		local hasEdgeOff = ((db.panelEdgeOffset or 0) > 0)
+		local gradKey = (onTop and 1 or 0) + (hasEdgeOff and 2 or 0) + (inset * 4)
+		if lastGradKey ~= gradKey then
+			lastGradKey = gradKey
+			fade:ClearAllPoints()
+			fade:SetPoint("LEFT", addon, "LEFT", inset, 0)
+			fade:SetPoint("RIGHT", addon, "RIGHT", -inset, 0)
+			if onTop then
+				fade:SetPoint("TOP", addon, "TOP", 0, hasEdgeOff and -inset or 25)
+				fade:SetPoint("BOTTOM", addon, "BOTTOM", 0, inset)
+			else
+				fade:SetPoint("TOP", addon, "TOP", 0, -inset)
+				fade:SetPoint("BOTTOM", addon, "BOTTOM", 0, hasEdgeOff and inset or -25)
+			end
+		end
 		local rawGradTex = getStyleVal("panelGradientTexture")
 		local gradTex = (type(rawGradTex) == "string" and rawGradTex ~= "") and rawGradTex or ns.DEFAULTS.panelGradientTexture
 		local topR, topG, topB = ns.ParseHexRGB(getStyleVal("panelGradientTopColor"), ns.DEFAULTS.panelGradientTopColor)
@@ -2476,7 +2651,11 @@ local function applyPanelStyle()
 		fade:SetBlendMode("ADD")
 		gradMinColor:SetRGBA(botR, botG, botB, getStyleVal("panelGradientBottomAlpha") or 0)
 		gradMaxColor:SetRGBA(topR, topG, topB, getStyleVal("panelGradientTopAlpha") or 1)
-		fade:SetGradient("VERTICAL", gradMinColor, gradMaxColor)
+		if onTop then
+			fade:SetGradient("VERTICAL", gradMaxColor, gradMinColor)
+		else
+			fade:SetGradient("VERTICAL", gradMinColor, gradMaxColor)
+		end
 		fade:Show()
 	else
 		fade:Hide()
@@ -2616,8 +2795,11 @@ end
 end
 
 function ns.ApplySettings()
-	if not InCombatLockdown() and not addon:GetScript("OnUpdate") then
-		addon:SetHeight(targetHeightForState(isExpanded))
+	if not InCombatLockdown() then
+		addon:ApplyRootAnchor(getDB())
+		if not addon:GetScript("OnUpdate") then
+			addon:SetHeight(targetHeightForState(isExpanded))
+		end
 	end
 	applyPanelStyle()
 	if ns.XPBar and ns.XPBar.Apply then
@@ -2692,11 +2874,20 @@ local function installHooks()
 
 	if type(FCF_OpenTemporaryWindow) == "function" then
 		hooksecurefunc("FCF_OpenTemporaryWindow", function()
+			applyChatChrome()
+			applyChatScrollbars()
 			if getDB().editBoxOnTop then
 				applyEditBoxPosition()
 			end
 			if ns.ApplyChatFont then
 				ns.ApplyChatFont()
+			end
+			if ns.ApplyTabStyle then
+				if C_Timer and C_Timer.After then
+					C_Timer.After(0, ns.ApplyTabStyle)
+				else
+					ns.ApplyTabStyle()
+				end
 			end
 		end)
 	end
@@ -2757,7 +2948,17 @@ local function installHooks()
 				setTabSuppressed(ChatFrame2Tab, true)
 			elseif chatFrame == ChatFrame2 and shouldHideCombatLogQuickButtons() and ChatFrame2Tab then
 				ChatFrame2Tab:ClearAllPoints()
-				ChatFrame2Tab:SetPoint("BOTTOMLEFT", ChatFrame2, "TOPLEFT", 0, 3)
+				if getDB().panelPosition == "top" then
+					ChatFrame2Tab:SetPoint("TOPLEFT", ChatFrame2, "BOTTOMLEFT", 0, -3)
+				else
+					ChatFrame2Tab:SetPoint("BOTTOMLEFT", ChatFrame2, "TOPLEFT", 0, 3)
+				end
+			elseif getDB().panelPosition == "top" and slot and (chatFrame == ChatFrame2 or chatFrame == ChatFrame4) then
+				local t = (chatFrame == ChatFrame2) and ChatFrame2Tab or ChatFrame4Tab
+				if t and not suppressedTabs[t] then
+					t:ClearAllPoints()
+					t:SetPoint("TOPLEFT", chatFrame, "BOTTOMLEFT", 0, -3)
+				end
 			end
 			if slot == "right" and (getDB().soloTabMode or "show") == "group" then
 				positionSlotTabs("right2")
@@ -3060,6 +3261,9 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 			ns.InitDB()
 			ns.RegisterSettings()
 			isExpanded = ns.db.startExpanded
+			if not InCombatLockdown() then
+				self:ApplyRootAnchor(ns.db)
+			end
 			self:SetHeight(targetHeightForState(isExpanded))
 			applyPanelStyle()
 			if ns.XPBar and ns.XPBar.Apply then
@@ -3164,9 +3368,14 @@ addon:SetScript("OnEvent", function(self, event, arg1)
 		markSmartNavigationIgnored()
 		if pendingLayout then
 			pendingLayout = false
+			applyChatChrome()
+			applyChatScrollbars()
 			applyChatPositions()
 			applyEditBoxPosition()
 			applyBlizzardArtBar()
+			if ns.ApplyTabStyle then
+				ns.ApplyTabStyle()
+			end
 		end
 		if pendingViewport then
 			pendingViewport = false

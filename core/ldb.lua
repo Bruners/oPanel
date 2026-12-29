@@ -94,6 +94,7 @@ local sessionStartMoney = nil
 local builtinEventsRegistered = false
 local backpackHooksInstalled = false
 local builtinRefreshPending = false
+local lastGeomSpan, lastGeomH, lastGeomLeftW, lastGeomRightW, lastGeomPanelW, lastGeomCenterW, lastGeomOnTop, lastGeomPad, lastGeomEdgeOff
 
 local function getDB()
 	return ns.db or ns.DEFAULTS
@@ -677,6 +678,15 @@ local function openSlotMenu(owner, slotIndex)
 	end)
 end
 
+local function anchorCustomTooltip(tooltip, owner, onTop)
+	tooltip:ClearAllPoints()
+	if onTop then
+		tooltip:SetPoint("TOP", owner, "BOTTOM", 0, -4)
+	else
+		tooltip:SetPoint("BOTTOM", owner, "TOP", 0, 4)
+	end
+end
+
 local function onSlotEnter(self)
 	local obj = self.obj
 	if not obj then
@@ -687,7 +697,8 @@ local function onSlotEnter(self)
 		return
 	end
 	if type(obj.OnTooltipShow) == "function" and GameTooltip then
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+		GameTooltip:SetOwner(self, onTop and "ANCHOR_BOTTOM" or "ANCHOR_TOP")
 		GameTooltip:ClearLines()
 		pcall(obj.OnTooltipShow, GameTooltip)
 		GameTooltip:Show()
@@ -695,17 +706,16 @@ local function onSlotEnter(self)
 	end
 	if type(obj.tooltip) == "table" and obj.tooltip.Show then
 		if obj.tooltip.ClearAllPoints and obj.tooltip.SetPoint then
-			pcall(function()
-				obj.tooltip:ClearAllPoints()
-				obj.tooltip:SetPoint("BOTTOM", self, "TOP", 0, 4)
-			end)
+			local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+			pcall(anchorCustomTooltip, obj.tooltip, self, onTop)
 		end
 		pcall(obj.tooltip.Show, obj.tooltip)
 		return
 	end
 	if GameTooltip then
 		local L = ns.L or {}
-		GameTooltip:SetOwner(self, "ANCHOR_TOP")
+		local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+		GameTooltip:SetOwner(self, onTop and "ANCHOR_BOTTOM" or "ANCHOR_TOP")
 		GameTooltip:ClearLines()
 		GameTooltip:AddLine(obj.label or self.objName or "LDB", 1, 0.82, 0)
 		GameTooltip:AddLine(L.LDB_TOOLTIP_HINT or "Shift-Right-Click to change feed slot", 0.75, 0.75, 0.75, true)
@@ -922,45 +932,87 @@ local function applyContainerGeometry()
 	end
 	local panelW = (parentRef.GetWidth and parentRef:GetWidth()) or (UIParent and UIParent:GetWidth()) or 1280
 
+	local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+	local pad = (ns.GetPanelContentPadding and ns.GetPanelContentPadding()) or 0
+	local edgeOff = db.panelEdgeOffset or 0
+	local centerW = db.centerWidth or chatW
+	if lastGeomSpan == span
+		and lastGeomH == height
+		and lastGeomLeftW == leftW
+		and lastGeomRightW == rightW
+		and lastGeomPanelW == panelW
+		and lastGeomCenterW == centerW
+		and lastGeomOnTop == onTop
+		and lastGeomPad == pad
+		and lastGeomEdgeOff == edgeOff then
+		return
+	end
+	lastGeomSpan = span
+	lastGeomH = height
+	lastGeomLeftW = leftW
+	lastGeomRightW = rightW
+	lastGeomPanelW = panelW
+	lastGeomCenterW = centerW
+	lastGeomOnTop = onTop
+	lastGeomPad = pad
+	lastGeomEdgeOff = edgeOff
+
+	local edge = onTop and "TOP" or "BOTTOM"
+	local edgeLeft = onTop and "TOPLEFT" or "BOTTOMLEFT"
+	local edgeRight = onTop and "TOPRIGHT" or "BOTTOMRIGHT"
+	local baseEdgeY = (onTop and edgeOff == 0) and 8 or BAR_BOTTOM_Y
+	local edgeY = onTop and -(baseEdgeY + pad) or (baseEdgeY + pad)
+
 	container:ClearAllPoints()
 	container:SetHeight(height)
 
 	if span == "full" then
-		container:SetPoint("BOTTOMLEFT", parentRef, "BOTTOMLEFT", EDGE_MARGIN, BAR_BOTTOM_Y)
-		container:SetPoint("BOTTOMRIGHT", parentRef, "BOTTOMRIGHT", -EDGE_MARGIN, BAR_BOTTOM_Y)
+		container:SetPoint(edgeLeft, parentRef, edgeLeft, EDGE_MARGIN, edgeY)
+		container:SetPoint(edgeRight, parentRef, edgeRight, -EDGE_MARGIN, edgeY)
 	elseif span == "left_center" then
 		local rightInset = EDGE_MARGIN + rightW + SLOT_GAP
 		if panelW - EDGE_MARGIN - rightInset >= 120 then
-			container:SetPoint("BOTTOMLEFT", parentRef, "BOTTOMLEFT", EDGE_MARGIN, BAR_BOTTOM_Y)
-			container:SetPoint("BOTTOMRIGHT", parentRef, "BOTTOMRIGHT", -rightInset, BAR_BOTTOM_Y)
+			container:SetPoint(edgeLeft, parentRef, edgeLeft, EDGE_MARGIN, edgeY)
+			container:SetPoint(edgeRight, parentRef, edgeRight, -rightInset, edgeY)
 		else
-			container:SetPoint("BOTTOMLEFT", parentRef, "BOTTOMLEFT", EDGE_MARGIN, BAR_BOTTOM_Y)
-			container:SetPoint("BOTTOMRIGHT", parentRef, "BOTTOMRIGHT", -EDGE_MARGIN, BAR_BOTTOM_Y)
+			container:SetPoint(edgeLeft, parentRef, edgeLeft, EDGE_MARGIN, edgeY)
+			container:SetPoint(edgeRight, parentRef, edgeRight, -EDGE_MARGIN, edgeY)
 		end
 	elseif span == "center_right" then
 		local leftInset = EDGE_MARGIN + leftW + SLOT_GAP
 		if panelW - leftInset - EDGE_MARGIN >= 120 then
-			container:SetPoint("BOTTOMLEFT", parentRef, "BOTTOMLEFT", leftInset, BAR_BOTTOM_Y)
-			container:SetPoint("BOTTOMRIGHT", parentRef, "BOTTOMRIGHT", -EDGE_MARGIN, BAR_BOTTOM_Y)
+			container:SetPoint(edgeLeft, parentRef, edgeLeft, leftInset, edgeY)
+			container:SetPoint(edgeRight, parentRef, edgeRight, -EDGE_MARGIN, edgeY)
 		else
-			container:SetPoint("BOTTOMLEFT", parentRef, "BOTTOMLEFT", EDGE_MARGIN, BAR_BOTTOM_Y)
-			container:SetPoint("BOTTOMRIGHT", parentRef, "BOTTOMRIGHT", -EDGE_MARGIN, BAR_BOTTOM_Y)
+			container:SetPoint(edgeLeft, parentRef, edgeLeft, EDGE_MARGIN, edgeY)
+			container:SetPoint(edgeRight, parentRef, edgeRight, -EDGE_MARGIN, edgeY)
 		end
 	elseif span == "left" then
-		container:SetPoint("BOTTOMLEFT", parentRef, "BOTTOMLEFT", EDGE_MARGIN, BAR_BOTTOM_Y)
+		container:SetPoint(edgeLeft, parentRef, edgeLeft, EDGE_MARGIN, edgeY)
 		container:SetWidth(leftW)
 	elseif span == "right" then
-		container:SetPoint("BOTTOMRIGHT", parentRef, "BOTTOMRIGHT", -EDGE_MARGIN, BAR_BOTTOM_Y)
+		container:SetPoint(edgeRight, parentRef, edgeRight, -EDGE_MARGIN, edgeY)
 		container:SetWidth(rightW)
 	else
 		local leftInset = EDGE_MARGIN + leftW + SLOT_GAP
 		local rightInset = EDGE_MARGIN + rightW + SLOT_GAP
 		local symmetricW = panelW - (max(leftInset, rightInset) * 2)
-		container:SetPoint("BOTTOM", parentRef, "BOTTOM", 0, BAR_BOTTOM_Y)
+		container:SetPoint(edge, parentRef, edge, 0, edgeY)
 		if symmetricW >= 120 then
 			container:SetWidth(symmetricW)
 		else
 			container:SetWidth(max(120, min(db.centerWidth or chatW, panelW - (EDGE_MARGIN * 2))))
+		end
+	end
+
+	if topDivider then
+		topDivider:ClearAllPoints()
+		if onTop then
+			topDivider:SetPoint("BOTTOMLEFT", container, "BOTTOMLEFT", 0, 0)
+			topDivider:SetPoint("BOTTOMRIGHT", container, "BOTTOMRIGHT", 0, 0)
+		else
+			topDivider:SetPoint("TOPLEFT", container, "TOPLEFT", 0, 0)
+			topDivider:SetPoint("TOPRIGHT", container, "TOPRIGHT", 0, 0)
 		end
 	end
 end

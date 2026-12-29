@@ -70,7 +70,6 @@ local wasFaneEnabled = false
 local settingTabAlpha = false
 local isUpdatingDockTabs = false
 local isAligningDockTabs = false
-local origDockScrollPoints = nil
 local origDockScrollHeight = nil
 
 local styledTabs = newWeakKeyTable()
@@ -176,7 +175,6 @@ local function getFrameForTab(tab)
 		frameToTab[cf] = tab
 		return cf
 	end
-	tabToFrame[tab] = false
 	return nil
 end
 
@@ -260,10 +258,13 @@ local function isTabSelected(tab)
 			return true
 		end
 	end
+	if cf.isDocked and GENERAL_CHAT_DOCK and FCFDock_GetSelectedWindow then
+		return cf == FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)
+	end
 	if SELECTED_CHAT_FRAME then
 		return cf == SELECTED_CHAT_FRAME
 	end
-	return (GENERAL_CHAT_DOCK and FCFDock_GetSelectedWindow and cf == FCFDock_GetSelectedWindow(GENERAL_CHAT_DOCK)) or false
+	return false
 end
 
 local function isTabAlerting(tab)
@@ -282,13 +283,13 @@ local function isTabAlerting(tab)
 			tabFlashFrames[tab] = flash
 		end
 	end
-	if flash and flash:IsShown() then
+	if flash and (flash:IsShown() or (flash.FlashAnim and flash.FlashAnim.IsPlaying and flash.FlashAnim:IsPlaying())) then
 		return true
 	end
 	if tab.alerting == true then
 		return true
 	end
-	if tab.glow and tab.glow:IsShown() then
+	if tab.glow and (tab.glow:IsShown() or (tab.glow.FlashAnim and tab.glow.FlashAnim.IsPlaying and tab.glow.FlashAnim:IsPlaying())) then
 		return true
 	end
 	return false
@@ -541,9 +542,14 @@ local function keepTabVisible(tab)
 	end
 	local desired = 1
 	if isFaneFadeActive() then
-		desired = tabFadeTargetAlpha[tab]
-		if desired == nil then
+		if isTabAlerting(tab) then
 			desired = 1
+			tabFadeTargetAlpha[tab] = 1
+		else
+			desired = tabFadeTargetAlpha[tab]
+			if desired == nil then
+				desired = 1
+			end
 		end
 	end
 	settingTabAlpha = true
@@ -556,7 +562,7 @@ local function onTabSetAlpha(self, alpha)
 		return
 	end
 	if isFaneFadeActive() then
-		local desired = tabFadeTargetAlpha[self]
+		local desired = isTabAlerting(self) and 1 or tabFadeTargetAlpha[self]
 		if desired == nil then
 			desired = 1
 		end
@@ -600,16 +606,29 @@ local function applyTabBackgroundMask(tab, tabBg, shape, effectiveW, effectiveH)
 		-- Compensate proportionally for UI-HUD-ActionBar-IconFrame-Mask's outer transparent padding.
 		local w = effectiveW or 60
 		local h = effectiveH or 20
-		local padX = max(3, floor(w * 0.12 + 0.5))
-		local padY = max(2, floor(h * 0.14 + 0.5))
+		local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+		if mask._opShape ~= shape or mask._opW ~= w or mask._opH ~= h or mask._opOnTop ~= onTop then
+			mask._opShape = shape
+			mask._opW = w
+			mask._opH = h
+			mask._opOnTop = onTop
+			local padX = max(3, floor(w * 0.12 + 0.5))
+			local padY = max(2, floor(h * 0.14 + 0.5))
 
-		mask:ClearAllPoints()
-		mask:SetPoint("TOPLEFT", tabBg, "TOPLEFT", -padX, padY)
-		if shape == "rounded_top" then
-			local bottomExtend = padY + max(8, floor(h * 0.5))
-			mask:SetPoint("BOTTOMRIGHT", tabBg, "BOTTOMRIGHT", padX, -bottomExtend)
-		else
-			mask:SetPoint("BOTTOMRIGHT", tabBg, "BOTTOMRIGHT", padX, -padY)
+			mask:ClearAllPoints()
+			if shape == "rounded_top" then
+				local extend = padY + max(8, floor(h * 0.5))
+				if onTop then
+					mask:SetPoint("TOPLEFT", tabBg, "TOPLEFT", -padX, extend)
+					mask:SetPoint("BOTTOMRIGHT", tabBg, "BOTTOMRIGHT", padX, -padY)
+				else
+					mask:SetPoint("TOPLEFT", tabBg, "TOPLEFT", -padX, padY)
+					mask:SetPoint("BOTTOMRIGHT", tabBg, "BOTTOMRIGHT", padX, -extend)
+				end
+			else
+				mask:SetPoint("TOPLEFT", tabBg, "TOPLEFT", -padX, padY)
+				mask:SetPoint("BOTTOMRIGHT", tabBg, "BOTTOMRIGHT", padX, -padY)
+			end
 		end
 
 		if not tabBgMaskAttached[tab] then
@@ -867,88 +886,52 @@ local function restoreTab(tab)
 	end
 end
 
-local shiftPtsScratch = {}
-
-local function shiftFrameAnchorsY(frame, deltaY)
-	if not frame or not deltaY or abs(deltaY) <= 0.25 or not frame.GetNumPoints or not frame.GetPoint then
-		return
-	end
-	local numPoints = frame:GetNumPoints() or 0
-	if numPoints <= 0 then
-		return
-	end
-	wipeTable(shiftPtsScratch)
-	local n = 0
-	for i = 1, numPoints do
-		local p, relTo, rp, x, y = frame:GetPoint(i)
-		if p then
-			local base = n * 5
-			shiftPtsScratch[base + 1] = p
-			shiftPtsScratch[base + 2] = relTo
-			shiftPtsScratch[base + 3] = rp
-			shiftPtsScratch[base + 4] = x or 0
-			shiftPtsScratch[base + 5] = (y or 0) + deltaY
-			n = n + 1
-		end
-	end
-	if n == 0 then
-		return
-	end
-	frame:ClearAllPoints()
-	for i = 0, n - 1 do
-		local base = i * 5
-		frame:SetPoint(shiftPtsScratch[base + 1], shiftPtsScratch[base + 2], shiftPtsScratch[base + 3], shiftPtsScratch[base + 4], shiftPtsScratch[base + 5])
-	end
-	wipeTable(shiftPtsScratch)
-end
-
-local function alignDockedTabsBody(primaryTab, primaryBottom, primaryHeight, primaryScale)
+local function alignDockedTabsBody(primaryTab, primaryHeight)
+	local dockedFrames = (FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)) or GENERAL_CHAT_DOCK.DOCKED_CHAT_FRAMES or {}
 	local scrollFrame = GENERAL_CHAT_DOCK.scrollFrame
+	local scrollChild = nil
 	if scrollFrame then
-		if not origDockScrollPoints and scrollFrame.GetNumPoints and scrollFrame.GetPoint then
-			local pts = {}
-			local numPoints = scrollFrame:GetNumPoints() or 0
-			for i = 1, numPoints do
-				pts[i] = { scrollFrame:GetPoint(i) }
-			end
-			origDockScrollPoints = pts
-			origDockScrollHeight = scrollFrame.GetHeight and scrollFrame:GetHeight()
+		if not origDockScrollHeight and scrollFrame.GetHeight then
+			origDockScrollHeight = scrollFrame:GetHeight()
 		end
 
 		if scrollFrame.GetHeight and scrollFrame.SetHeight and abs((scrollFrame:GetHeight() or 0) - primaryHeight) > 0.25 then
 			scrollFrame:SetHeight(primaryHeight)
 		end
-		if scrollFrame.child and scrollFrame.child.GetHeight and scrollFrame.child.SetHeight and abs((scrollFrame.child:GetHeight() or 0) - primaryHeight) > 0.25 then
-			scrollFrame.child:SetHeight(primaryHeight)
+
+		-- Update BOTTOMRIGHT Y in-place without ClearAllPoints so Blizzard's LEFT anchor stays intact.
+		if scrollFrame.GetNumPoints and scrollFrame.GetPoint and scrollFrame.SetPoint then
+			local numPoints = scrollFrame:GetNumPoints() or 0
+			for i = 1, numPoints do
+				local p, relTo, rp, x, y = scrollFrame:GetPoint(i)
+				if p == "BOTTOMRIGHT" then
+					if not (issecretvalue and (issecretvalue(x) or issecretvalue(y))) and abs(y or 0) > 0.25 then
+						scrollFrame:SetPoint("BOTTOMRIGHT", relTo or GENERAL_CHAT_DOCK, rp or "BOTTOMRIGHT", x or 0, 0)
+					end
+					break
+				end
+			end
 		end
 
-		local sfBottom = scrollFrame.GetBottom and scrollFrame:GetBottom()
-		local sfScale = (scrollFrame.GetEffectiveScale and scrollFrame:GetEffectiveScale()) or primaryScale
-		if sfBottom and sfScale and sfScale > 0 then
-			local deltaY = (primaryBottom * primaryScale - sfBottom * sfScale) / sfScale
-			if abs(deltaY) > 0.25 then
-				shiftFrameAnchorsY(scrollFrame, deltaY)
-			end
+		scrollChild = (scrollFrame.GetScrollChild and scrollFrame:GetScrollChild()) or scrollFrame.child
+		if scrollChild and scrollChild.GetHeight and scrollChild.SetHeight and abs((scrollChild:GetHeight() or 0) - primaryHeight) > 0.25 then
+			scrollChild:SetHeight(primaryHeight)
 		end
 		if scrollFrame.UpdateScrollChildRect then
 			scrollFrame:UpdateScrollChildRect()
 		end
 	end
 
-	local dockedFrames = (FCFDock_GetChatFrames and FCFDock_GetChatFrames(GENERAL_CHAT_DOCK)) or GENERAL_CHAT_DOCK.DOCKED_CHAT_FRAMES or {}
+	local firstDynDone = false
 	for _, cf in ipairs(dockedFrames) do
 		local t = getTabForFrame(cf)
-		if t and t ~= primaryTab and t.IsShown and t:IsShown() then
-			if t.GetHeight and t.SetHeight and abs((t:GetHeight() or 0) - primaryHeight) > 0.25 then
+		if t and t.IsShown and t:IsShown() then
+			if t ~= primaryTab and t.GetHeight and t.SetHeight and abs((t:GetHeight() or 0) - primaryHeight) > 0.25 then
 				t:SetHeight(primaryHeight)
 			end
-			local tBottom = t.GetBottom and t:GetBottom()
-			local tScale = (t.GetEffectiveScale and t:GetEffectiveScale()) or primaryScale
-			if tBottom and tScale and tScale > 0 then
-				local deltaY = (primaryBottom * primaryScale - tBottom * tScale) / tScale
-				if abs(deltaY) > 0.25 then
-					shiftFrameAnchorsY(t, deltaY)
-				end
+			if not cf.isStaticDocked and not firstDynDone and scrollChild then
+				firstDynDone = true
+				t:SetPoint("LEFT", scrollChild, "LEFT", 0, 0)
 			end
 		end
 	end
@@ -960,15 +943,13 @@ local function alignDockedTabs()
 	end
 
 	local primaryTab = (GENERAL_CHAT_DOCK.primary and getTabForFrame(GENERAL_CHAT_DOCK.primary)) or ChatFrame1Tab
-	local primaryBottom = primaryTab and primaryTab.GetBottom and primaryTab:GetBottom()
 	local primaryHeight = primaryTab and primaryTab.GetHeight and primaryTab:GetHeight()
-	local primaryScale = (primaryTab and primaryTab.GetEffectiveScale and primaryTab:GetEffectiveScale()) or 1
-	if not primaryBottom or not primaryHeight or primaryHeight <= 0 then
+	if not primaryHeight or primaryHeight <= 0 then
 		return
 	end
 
 	isAligningDockTabs = true
-	local ok, err = pcall(alignDockedTabsBody, primaryTab, primaryBottom, primaryHeight, primaryScale)
+	local ok, err = pcall(alignDockedTabsBody, primaryTab, primaryHeight)
 	isAligningDockTabs = false
 	if not ok then
 		error(err)
@@ -982,20 +963,14 @@ local function restoreDockedTabs()
 	local scrollFrame = GENERAL_CHAT_DOCK.scrollFrame
 	if origDockScrollHeight and scrollFrame.SetHeight then
 		scrollFrame:SetHeight(origDockScrollHeight)
-		if scrollFrame.child and scrollFrame.child.SetHeight then
-			scrollFrame.child:SetHeight(origDockScrollHeight)
-		end
-	end
-	if origDockScrollPoints and scrollFrame.ClearAllPoints and scrollFrame.SetPoint then
-		scrollFrame:ClearAllPoints()
-		for _, pt in ipairs(origDockScrollPoints) do
-			scrollFrame:SetPoint(pt[1], pt[2], pt[3], pt[4], pt[5])
+		local scrollChild = (scrollFrame.GetScrollChild and scrollFrame:GetScrollChild()) or scrollFrame.child
+		if scrollChild and scrollChild.SetHeight then
+			scrollChild:SetHeight(26)
 		end
 	end
 	if scrollFrame.UpdateScrollChildRect then
 		scrollFrame:UpdateScrollChildRect()
 	end
-	origDockScrollPoints = nil
 	origDockScrollHeight = nil
 end
 
@@ -1010,6 +985,19 @@ local function installTabHooks()
 			if isFaneEnabled() and tab then
 				faneifyTab(tab)
 			end
+		end)
+	end
+
+	if type(FCF_SelectDockFrame) == "function" then
+		hooksecurefunc("FCF_SelectDockFrame", function()
+			if isFaneEnabled() and not (ns.Glass and ns.Glass.IsTabStyleActive and ns.Glass.IsTabStyleActive()) then
+				for _, t in ipairs(getAllChatTabs()) do
+					if not isGlassManagedTab(t) then
+						applyTabTextColor(t, true)
+					end
+				end
+			end
+			Tabs.StyleDamageMeterTab()
 		end)
 	end
 
@@ -1064,6 +1052,27 @@ local function installTabHooks()
 					faneifyTab(tab)
 					local r, g, b = ns.ParseHexRGB(getStyleVal("tabAlertColor"), ns.DEFAULTS.tabAlertColor)
 					updateTabFS(tab, true, nil, r, g, b)
+					if isFaneFadeActive() then
+						tabFadeTargetAlpha[tab] = 1
+					end
+					keepTabVisible(tab)
+				end
+			end
+		end)
+	end
+
+	if type(FCF_FlashTab) == "function" then
+		hooksecurefunc("FCF_FlashTab", function(frame)
+			if isFaneEnabled() and frame then
+				local tab = getTabForFrame(frame)
+				if tab and not isGlassManagedTab(tab) then
+					faneifyTab(tab)
+					local r, g, b = ns.ParseHexRGB(getStyleVal("tabAlertColor"), ns.DEFAULTS.tabAlertColor)
+					updateTabFS(tab, true, nil, r, g, b)
+					if isFaneFadeActive() then
+						tabFadeTargetAlpha[tab] = 1
+					end
+					keepTabVisible(tab)
 				end
 			end
 		end)
@@ -1075,6 +1084,7 @@ local function installTabHooks()
 				local tab = getTabForFrame(frame)
 				if tab and not isGlassManagedTab(tab) then
 					faneifyTab(tab)
+					applyTabTextColor(tab)
 				end
 			end
 		end)
@@ -1122,7 +1132,8 @@ local function resizeChatTabs(applyLayoutAfter)
 		if not isGlassManagedTab(tab) then
 			local cf = getFrameForTab(tab)
 			if PanelTemplates_TabResize and (not cf or not cf.isDocked or inCombat) then
-				if not (cf and type(FCF_HasSecretName) == "function" and FCF_HasSecretName(cf)) then
+				local hasSecretName = cf and cf.chatTarget and (cf.chatType == "WHISPER" or cf.chatType == "BN_WHISPER")
+				if not hasSecretName and not (cf and type(FCF_HasSecretName) == "function" and FCF_HasSecretName(cf)) then
 					PanelTemplates_TabResize(tab, tab.sizePadding or 0)
 				end
 			end
@@ -1289,6 +1300,9 @@ local function runFadeTick(elapsed)
 
 	local anyAnimating = false
 	local totalManagedTabs = 0
+	local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+	local hoverTop = onTop and 0 or 12
+	local hoverBottom = onTop and 12 or 0
 	local left2Grouped = bridge.isGroupedSoloSlot ~= nil and bridge.isGroupedSoloSlot("left2") == true
 	local right2Grouped = bridge.isGroupedSoloSlot ~= nil and bridge.isGroupedSoloSlot("right2") == true
 	local dock = _G.GeneralDockManager
@@ -1336,7 +1350,7 @@ local function runFadeTick(elapsed)
 		if l2Frames then
 			for i = 1, #l2Frames do
 				local f = l2Frames[i]
-				if f and f.IsVisible and f:IsVisible() and safeIsMouseOver(f, 12, 0, 0, 0) then
+				if f and f.IsVisible and f:IsVisible() and safeIsMouseOver(f, hoverTop, hoverBottom, 0, 0) then
 					leftFrameHovered = true
 				end
 				local t = bridge.getTabForSlotFrame(f)
@@ -1364,7 +1378,7 @@ local function runFadeTick(elapsed)
 				local container = ns.Glass and ns.Glass.GetContainer and ns.Glass.GetContainer()
 				local containerOver = container ~= nil and (
 					(container.state and container.state.mouseOver == true)
-					or (container.IsVisible and container:IsVisible() and safeIsMouseOver(container, 12, 0, 0, 0))
+					or (container.IsVisible and container:IsVisible() and safeIsMouseOver(container, hoverTop, hoverBottom, 0, 0))
 				)
 				local dockShown = dock ~= nil and dock.IsShown and dock:IsShown() == true
 				local dockFadingOut = dock ~= nil and dock.hideAg ~= nil and dock.hideAg.IsPlaying and dock.hideAg:IsPlaying() == true
@@ -1380,9 +1394,19 @@ local function runFadeTick(elapsed)
 					for idx = 1, 2 do
 						if DM and DM.GetManagedSlot(idx) == "left" and bridge.isDamageMeterSelected and bridge.isDamageMeterSelected(idx) then
 							local win = bridge.getDamageMeterWindow(idx)
-							if win and win.IsVisible and win:IsVisible() and safeIsMouseOver(win, 12, 0, 0, 0) then
+							if win and win.IsVisible and win:IsVisible() and safeIsMouseOver(win, hoverTop, hoverBottom, 0, 0) then
 								leftOver = true
 							end
+						end
+					end
+				end
+				if not leftOver and dock then
+					local docked = (FCFDock_GetChatFrames and FCFDock_GetChatFrames(dock)) or dock.DOCKED_CHAT_FRAMES or {}
+					for i = 1, #docked do
+						local dt = getTabForFrame(docked[i])
+						if dt and isTabAlerting(dt) then
+							leftOver = true
+							break
 						end
 					end
 				end
@@ -1410,13 +1434,13 @@ local function runFadeTick(elapsed)
 			end
 		else
 			local selectedChat = (dock and FCFDock_GetSelectedWindow and FCFDock_GetSelectedWindow(dock)) or ChatFrame1
-			if selectedChat and not leftActive and selectedChat.IsVisible and selectedChat:IsVisible() and safeIsMouseOver(selectedChat, 12, 0, 0, 0) then
+			if selectedChat and not leftActive and selectedChat.IsVisible and selectedChat:IsVisible() and safeIsMouseOver(selectedChat, hoverTop, hoverBottom, 0, 0) then
 				leftOver = true
 			elseif leftActive and bridge.getDamageMeterWindow then
 				for idx = 1, 2 do
 					if DM and DM.GetManagedSlot(idx) == "left" and bridge.isDamageMeterSelected and bridge.isDamageMeterSelected(idx) then
 						local win = bridge.getDamageMeterWindow(idx)
-						if win and win.IsVisible and win:IsVisible() and safeIsMouseOver(win, 12, 0, 0, 0) then
+						if win and win.IsVisible and win:IsVisible() and safeIsMouseOver(win, hoverTop, hoverBottom, 0, 0) then
 							leftOver = true
 						end
 					end
@@ -1459,10 +1483,10 @@ local function runFadeTick(elapsed)
 				for i = 1, #frames do
 					local f = frames[i]
 					if f and f.IsVisible and f:IsVisible() then
-						if safeIsMouseOver(f, 12, 0, 0, 0) then
+						if safeIsMouseOver(f, hoverTop, hoverBottom, 0, 0) then
 							over = true
 						end
-						if f == ChatFrame2 and qbf and qbf.IsVisible and qbf:IsVisible() and safeIsMouseOver(qbf, 12, 0, 0, 0) then
+						if f == ChatFrame2 and qbf and qbf.IsVisible and qbf:IsVisible() and safeIsMouseOver(qbf, hoverTop, hoverBottom, 0, 0) then
 							over = true
 						end
 					end
@@ -1483,7 +1507,7 @@ local function runFadeTick(elapsed)
 				if r2Frames then
 					for i = 1, #r2Frames do
 						local f = r2Frames[i]
-						if f and f.IsVisible and f:IsVisible() and safeIsMouseOver(f, 12, 0, 0, 0) then
+						if f and f.IsVisible and f:IsVisible() and safeIsMouseOver(f, hoverTop, hoverBottom, 0, 0) then
 							over = true
 						end
 						local t = bridge.getTabForSlotFrame and bridge.getTabForSlotFrame(f)
@@ -1532,7 +1556,7 @@ local function runFadeTick(elapsed)
 							state = { alpha = 1, wasOver = false, leftAt = nil, initialized = false }
 							freeTabFadeStates[tab] = state
 						end
-						local over = (cf.IsVisible and cf:IsVisible() and safeIsMouseOver(cf, 12, 0, 0, 0)) or isTabHovered(tab)
+						local over = (cf.IsVisible and cf:IsVisible() and safeIsMouseOver(cf, hoverTop, hoverBottom, 0, 0)) or isTabHovered(tab)
 						if stepFadeState(state, over, now, elapsed, faneMin, faneDelay, faneIn, faneOut, false) then
 							anyAnimating = true
 						end

@@ -70,6 +70,7 @@ local function newChannelState(idx)
 		activeAnchorParent = nil,
 		activeAnchorCfg = nil,
 		activeBottomOffset = 4,
+		activeTopOffset = 0,
 		activeWidth = nil,
 		lastAppliedBgWindow = nil,
 		lastAppliedBgHide = nil,
@@ -1006,7 +1007,7 @@ function DM.ApplyCollapsedState(dmWindow, collapsed, forceRestore, channelIdx)
 		p.applyCollapsed(dmWindow, hide, toggleCollapsedWidget)
 	end
 	if not forceRestore and p and p.getTopInset and dmWindow == ch.activeManagedWindow and ch.activeAnchorParent and ch.activeAnchorCfg and DM.CanModifyNow(dmWindow) then
-		local topInset = p.getTopInset(dmWindow, hide) or 0
+		local topInset = (p.getTopInset(dmWindow, hide) or 0) + (ch.activeTopOffset or 0)
 		dmWindow:ClearAllPoints()
 		dmWindow:SetPoint("BOTTOM", ch.activeAnchorParent, "BOTTOM", 0, ch.activeBottomOffset)
 		dmWindow:SetPoint("TOP", ch.activeAnchorParent, "TOP", 0, -topInset)
@@ -1165,7 +1166,7 @@ local function reanchorActiveWindowBody(ch)
 	if ch.activeWidth and ch.activeManagedWindow.SetWidth then
 		ch.activeManagedWindow:SetWidth(ch.activeWidth)
 	end
-	local topInset = DM.GetTopInset(ch.activeManagedWindow, isCollapsedMode, ch.index)
+	local topInset = DM.GetTopInset(ch.activeManagedWindow, isCollapsedMode, ch.index) + (ch.activeTopOffset or 0)
 	ch.activeManagedWindow:ClearAllPoints()
 	ch.activeManagedWindow:SetPoint("BOTTOM", ch.activeAnchorParent, "BOTTOM", 0, ch.activeBottomOffset)
 	ch.activeManagedWindow:SetPoint("TOP", ch.activeAnchorParent, "TOP", 0, -topInset)
@@ -1297,7 +1298,7 @@ local function anchorToSlotBody(ch, addon, dmWindow, width, cfg)
 	if dmWindow.SetLength then
 		dmWindow:SetLength(width)
 	end
-	local topInset = DM.GetTopInset(dmWindow, isCollapsedMode, ch.index)
+	local topInset = DM.GetTopInset(dmWindow, isCollapsedMode, ch.index) + (ch.activeTopOffset or 0)
 	dmWindow:ClearAllPoints()
 	dmWindow:SetPoint("BOTTOM", addon, "BOTTOM", 0, ch.activeBottomOffset)
 	dmWindow:SetPoint("TOP", addon, "TOP", 0, -topInset)
@@ -1311,7 +1312,7 @@ local function anchorToSlotBody(ch, addon, dmWindow, width, cfg)
 	end
 end
 
-function DM.AnchorToSlot(addon, dmWindow, slot, width, anchorSlots, sharedSlotHidden, bottomOffset, channelIdx)
+function DM.AnchorToSlot(addon, dmWindow, slot, width, anchorSlots, sharedSlotHidden, bottomOffset, channelIdx, extraTopOffset)
 	local cfg = anchorSlots and anchorSlots[slot]
 	if not dmWindow or not cfg then
 		return false, false
@@ -1346,6 +1347,7 @@ function DM.AnchorToSlot(addon, dmWindow, slot, width, anchorSlots, sharedSlotHi
 	ch.activeAnchorParent = addon
 	ch.activeAnchorCfg = cfg
 	ch.activeBottomOffset = bottomOffset or 4
+	ch.activeTopOffset = extraTopOffset or 0
 	ch.activeWidth = width
 	applyingWindowGeometry = true
 	local ok, err = pcall(anchorToSlotBody, ch, addon, dmWindow, width, cfg)
@@ -1515,12 +1517,21 @@ function DM.PositionLeftTab(getTabForFrame, channelIdx)
 		end
 	end
 
+	local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
 	if rightmostTab then
 		tab:ClearAllPoints()
-		tab:SetPoint("BOTTOMLEFT", rightmostTab, "BOTTOMRIGHT", 0, 0)
+		if onTop then
+			tab:SetPoint("TOPLEFT", rightmostTab, "TOPRIGHT", 0, 0)
+		else
+			tab:SetPoint("BOTTOMLEFT", rightmostTab, "BOTTOMRIGHT", 0, 0)
+		end
 	elseif ChatFrame1 then
 		tab:ClearAllPoints()
-		tab:SetPoint("BOTTOMLEFT", ChatFrame1, "TOPLEFT", 0, 3)
+		if onTop then
+			tab:SetPoint("TOPLEFT", ChatFrame1, "BOTTOMLEFT", 0, -3)
+		else
+			tab:SetPoint("BOTTOMLEFT", ChatFrame1, "TOPLEFT", 0, 3)
+		end
 	end
 end
 

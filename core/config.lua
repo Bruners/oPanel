@@ -32,6 +32,9 @@ local _, ns = ...
 local L = ns.L
 
 local DEFAULTS = {
+	panelPosition = "bottom",
+	panelEdgeOffset = 0,
+	panelContentPadding = 0,
 	collapsedHeight = 58,
 	expandedHeight = 180,
 	animationDuration = 0.35,
@@ -220,6 +223,11 @@ local CHAT_BUTTONS_POS_OPTIONS = {
 	{ value = "right", label = "CHAT_BUTTONS_RIGHT" },
 }
 
+local PANEL_POSITION_OPTIONS = {
+	{ value = "bottom", label = "PANEL_POS_BOTTOM" },
+	{ value = "top", label = "PANEL_POS_TOP" },
+}
+
 local CHAT_FONT_OUTLINE_OPTIONS = {
 	{ value = "NONE", label = "FONT_OUTLINE_NONE" },
 	{ value = "OUTLINE", label = "FONT_OUTLINE_NORMAL" },
@@ -318,6 +326,33 @@ end
 
 local OPTION_SCHEMA = {
 	{ kind = "header", label = "SEC_GENERAL" },
+	{
+		key = "panelPosition",
+		kind = "dropdown",
+		options = PANEL_POSITION_OPTIONS,
+		label = "OPT_PANEL_POSITION",
+		tooltip = "OPT_PANEL_POSITION_TOOLTIP",
+	},
+	{
+		key = "panelEdgeOffset",
+		kind = "slider",
+		min = 0,
+		max = 100,
+		step = 1,
+		label = "OPT_PANEL_EDGE_OFFSET",
+		tooltip = "OPT_PANEL_EDGE_OFFSET_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "panelContentPadding",
+		kind = "slider",
+		min = 0,
+		max = 40,
+		step = 1,
+		label = "OPT_PANEL_CONTENT_PADDING",
+		tooltip = "OPT_PANEL_CONTENT_PADDING_TOOLTIP",
+		formatter = formatPixels,
+	},
 	{
 		key = "collapsedHeight",
 		kind = "slider",
@@ -2253,6 +2288,18 @@ function ns.RegisterSettings()
 			ns.ClearAllStylePreviews()
 		end, ns)
 	end
+end
+
+--- Return true when oPanel is configured to attach to the top edge of the screen.
+--- @return boolean onTop
+function ns.IsPanelOnTop()
+	return (ns.db or DEFAULTS).panelPosition == "top"
+end
+
+--- Return the extra inner top/bottom content padding in pixels.
+--- @return number padding
+function ns.GetPanelContentPadding()
+	return (ns.db or DEFAULTS).panelContentPadding or 0
 end
 
 --- Open oPanel's root Settings category (guarded against combat lockdown).

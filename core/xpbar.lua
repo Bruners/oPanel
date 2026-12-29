@@ -67,6 +67,7 @@ local questUpdatePending = false
 local cachedQuestXP = 0
 local cachedQuestCount = 0
 local lastCurXP, lastMaxXP, lastRested, lastQuestXP, lastShowText, lastShown = nil, nil, nil, nil, nil, nil
+local lastGeomFull, lastGeomW, lastGeomH, lastGeomX, lastGeomY, lastGeomOnTop
 local textPartsScratch = {}
 local restedTextColorCode = "|cff2e7dff"
 local questTextColorCode = "|cffffd100"
@@ -228,7 +229,8 @@ local function onBarEnter(self)
 	local remaining = max(0, maxXP - curXP)
 	local L = ns.L or {}
 
-	GameTooltip:SetOwner(self, "ANCHOR_TOP")
+	local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+	GameTooltip:SetOwner(self, onTop and "ANCHOR_BOTTOM" or "ANCHOR_TOP")
 	GameTooltip:ClearLines()
 	GameTooltip:AddLine(string.format(L.XP_TOOLTIP_TITLE or "Experience (Level %d)", level), 1, 0.82, 0)
 	GameTooltip:AddDoubleLine(
@@ -615,15 +617,31 @@ function XPBar.Apply()
 	local offsetX = floor((getStyleVal("xpBarOffsetX") or 0) + 0.5)
 	local offsetY = floor((getStyleVal("xpBarOffsetY") or -1) + 0.5)
 
-	container:ClearAllPoints()
-	container:SetHeight(height)
-	if fullWidth then
-		container:SetPoint("LEFT", UIParent, "LEFT", 0, 0)
-		container:SetPoint("RIGHT", UIParent, "RIGHT", 0, 0)
-		container:SetPoint("TOP", parentRef, "TOP", 0, offsetY)
-	else
-		container:SetWidth(width)
-		container:SetPoint("TOP", parentRef, "TOP", offsetX, offsetY)
+	local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+	if lastGeomFull ~= fullWidth
+		or lastGeomW ~= width
+		or lastGeomH ~= height
+		or lastGeomX ~= offsetX
+		or lastGeomY ~= offsetY
+		or lastGeomOnTop ~= onTop then
+		lastGeomFull = fullWidth
+		lastGeomW = width
+		lastGeomH = height
+		lastGeomX = offsetX
+		lastGeomY = offsetY
+		lastGeomOnTop = onTop
+		local anchorEdge = onTop and "BOTTOM" or "TOP"
+		local anchorY = onTop and -offsetY or offsetY
+		container:ClearAllPoints()
+		container:SetHeight(height)
+		if fullWidth then
+			container:SetPoint("LEFT", UIParent, "LEFT", 0, 0)
+			container:SetPoint("RIGHT", UIParent, "RIGHT", 0, 0)
+			container:SetPoint(anchorEdge, parentRef, anchorEdge, 0, anchorY)
+		else
+			container:SetWidth(width)
+			container:SetPoint(anchorEdge, parentRef, anchorEdge, offsetX, anchorY)
+		end
 	end
 
 	local rawTex = getStyleVal("xpBarTexture")

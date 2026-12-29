@@ -259,16 +259,25 @@ local function pointsMatch1(frame, expPoint, expRelTo, expRelPoint, expX, expY)
 	return abs((x or 0) - expX) <= 0.25 and abs((y or 0) - expY) <= 0.25
 end
 
-local function computeGlassHeight(panelHeight, bottomOffset, expanded)
+local function computeGlassHeight(panelHeight, edgeOffset, expanded)
 	local profile = getGlassProfile()
 	local tabBarH = (profile and profile.tabBarHeight) or 20
 	local tabAtBottom = (profile and profile.tabBarPosition == "bottom")
-	local topPad = expanded and 6 or 4
-	local bOffset = bottomOffset or 8
-	if tabAtBottom then
-		return max(tabBarH + 20, floor(panelHeight - topPad - bOffset + 0.5))
+	local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+	local pad = (ns.GetPanelContentPadding and ns.GetPanelContentPadding()) or 0
+	local innerPad = (expanded and 6 or 4) + pad
+	local eOffset = edgeOffset or 8
+	if onTop then
+		if tabAtBottom then
+			local availH = max(24, floor(panelHeight - eOffset - innerPad + 0.5))
+			return availH + tabBarH + 5
+		end
+		return max(tabBarH + 20, floor(panelHeight - eOffset - innerPad + 0.5))
 	end
-	local availH = max(24, floor(panelHeight - topPad - bOffset + 0.5))
+	if tabAtBottom then
+		return max(tabBarH + 20, floor(panelHeight - innerPad - eOffset + 0.5))
+	end
+	local availH = max(24, floor(panelHeight - innerPad - eOffset + 0.5))
 	return availH + tabBarH + 5
 end
 
@@ -293,13 +302,16 @@ local function anchorContainer(container)
 	end
 	local leftInset = computeGlassButtonInsets()
 	local offsetX = LEFT_OFFSET_X + leftInset
-	local bOffset = lastBottomOffset or 8
-	if pointsMatch1(container, "BOTTOMLEFT", panelRef, "BOTTOMLEFT", offsetX, bOffset) then
+	local eOffset = lastBottomOffset or 8
+	local onTop = ns.IsPanelOnTop and ns.IsPanelOnTop() == true
+	local point = onTop and "TOPLEFT" or "BOTTOMLEFT"
+	local offsetY = onTop and -eOffset or eOffset
+	if pointsMatch1(container, point, panelRef, point, offsetX, offsetY) then
 		return
 	end
 	isSyncing = true
 	container:ClearAllPoints()
-	container:SetPoint("BOTTOMLEFT", panelRef, "BOTTOMLEFT", offsetX, bOffset)
+	container:SetPoint(point, panelRef, point, offsetX, offsetY)
 	isSyncing = false
 end
 
@@ -1181,7 +1193,11 @@ function Glass.ApplyEditBoxPosition(onTop)
 			return
 		end
 		editBox:ClearAllPoints()
-		editBox:SetPoint("BOTTOMLEFT", container, "TOPLEFT", 8, 5)
+		if ns.IsPanelOnTop and ns.IsPanelOnTop() then
+			editBox:SetPoint("TOPLEFT", container, "BOTTOMLEFT", 8, -5)
+		else
+			editBox:SetPoint("BOTTOMLEFT", container, "TOPLEFT", 8, 5)
+		end
 		local targetW = max(100, floor((lastAppliedW or (profile and profile.frameWidth) or 450) - 16 + 0.5))
 		editBox:SetWidth(targetW)
 		appliedEditBoxOnTop = true

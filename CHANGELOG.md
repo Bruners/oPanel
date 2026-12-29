@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.3.1
+### Added
+- **Top of Screen Panel Position (`panelPosition`)**: Added option under `oPanel -> Panel & Layout` to attach oPanel to the top or bottom edge of the screen, mirroring expand/collapse direction, vertical gradient, `WorldFrame` viewport resizing (including secure combat toggles), XP bar, LDB feed bar & tooltips, Glass Forever docking, Damage/Threat meter slots, downward-hanging chat/meter tabs, tab background masks, hover-fade padding, and EditBox placement.
+- **Screen Edge Offset (`panelEdgeOffset`) & Inner Content Padding (`panelContentPadding`)**: Added sliders under `oPanel -> Panel & Layout` (`0–100 px` and `0–40 px`) to clear top/bottom bars (such as Bazooka or Titan Panel) and add extra top/bottom breathing room inside the panel, plus automatic Top-mode screen-bleed clearance when `panelEdgeOffset == 0`.
+
+### Fixed
+- **Temporary Whisper Tab Styling & Alert Visibility**:
+  - Applied chat chrome hiding, scrollbar hiding, chat font, and deferred tab styling on `FCF_OpenTemporaryWindow` (and flushed them on `PLAYER_REGEN_ENABLED`).
+  - Fixed docked tab selection (`FCFDock_GetSelectedWindow` before `SELECTED_CHAT_FRAME`) and added `FCF_SelectDockFrame` color refresh; guarded `PanelTemplates_TabResize` for secret whisper tabs; prevented negative `tabToFrame` caching before `ChatFrameN` exists.
+  - Kept unread/alerting whisper tabs at full opacity (`alpha = 1`) immediately on `FCF_StartAlertFlash`/`FCF_FlashTab`, extended `isTabAlerting` to check `FlashAnim:IsPlaying()`, refreshed alert colors immediately on `FCF_StopAlertFlash`, and kept `GeneralDockManager` visible in Glass mode when a meter owns `Left 1` and a docked chat tab is alerting.
+- **Docked Tab ScrollFrame Alignment**: Replaced cumulative `GetBottom()` / `shiftFrameAnchorsY()` math in `core/tabs.lua` with safe in-place `BOTTOMRIGHT` Y and first-dynamic-tab `LEFT` Y alignment (no `scrollFrame:ClearAllPoints()` or conflicting `BOTTOMLEFT` anchor), and anchored both `TOPLEFT` and `TOPRIGHT` of `GENERAL_CHAT_DOCK` in Top mode.
+- **Gradient Bleed & Top-Mode LDB Overlap**: Clamped `fade` overlay outer edges to `±inset` when `panelEdgeOffset > 0` (fixing bleed and border-size reset), and fixed Top-mode LDB strip overlap on Damage/Threat meter slots.
+
+### Changed & Optimized
+- Deduplicated root panel anchoring and viewport `edgeAdj` computation with anchor caching in `core/panel.lua`, cached container geometry in `core/ldb.lua` and `core/xpbar.lua`, cached tab mask geometry in `core/tabs.lua`, and removed per-hover tooltip closure allocation in `core/ldb.lua`.
+
 ## v2.3.0
 ### Added
 - **Launcher Button (Minimap, LDB & Addon Compartment)**:
