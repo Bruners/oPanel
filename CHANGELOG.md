@@ -1,5 +1,24 @@
 # Changelog
 
+## v2.3.0
+### Added
+- **Launcher Button (Minimap, LDB & Addon Compartment)**:
+  - Added `core\launcher.lua` with live toggles for **Show Minimap Button** (uses `LibDBIcon-1.0` when available, or a built-in draggable button supporting round/square minimaps), **Show in Addon Compartment** (`AddonCompartmentFrame`), and **Register LDB Launcher** (`LibDataBroker-1.1`).
+  - Left-click opens Settings; right-click/middle-click toggles oPanel; tooltip displays expanded/collapsed state.
+- **Chat Side Buttons & Glass Auto-Inset**:
+  - Added **Chat Side Buttons** (`Hidden` / `Left of Chat` / `Right of Chat`) under `Chat & Tabs`, reserving space inside `Left 1` so Blizzard/Prat 3.0 side buttons stay cleanly on-screen.
+  - Added automatic left/right `GlassFrame` insetting when Glass Forever's side chat buttons are enabled in `/glass`.
+- **Basic Chat Font Editing**:
+  - Added opt-in **Chat Font** controls (**Custom Chat Font**, **Chat Font**, **Chat Font Size**, **Chat Font Outline**, **Chat Text Shadow**) with live hover preview and clean restore. Automatically yields when another chat styling addon (`Glass`, `Prat-3.0` Font module, `Chatter`, `BasicChatMods`, `ls_Glass`, `PhanxChat`, `Chattynator`, or `ElvUI` chat) is active.
+
+### Changed & Optimized
+- **Settings Cleanup**: Reorganized `/opanel` Settings into 6 focused pages (`oPanel`, `Chat & Tabs`, `Panel Styling`, `Meters`, `Experience Bar`, `LDB Feed`), removed the duplicate Fane checkbox, grouped LDB `Per-Slot Display` right beneath `Feed Slots`, and added clear section headers throughout.
+- Cached launcher state in `core/launcher.lua` to skip redundant `LibDBIcon`/`AddonCompartment` updates, removed a duplicate `applyChatButtons()` call and temporary table allocation in `core/panel.lua`, and bypassed the font cache on Blizzard's `FCF_SetChatWindowFontSize` hook.
+
+### Fixed
+- Suppressed `GlassMoverFrame` and `GlassMoverDialog` while Glass Forever is docked so `/glass` Unlock and Blizzard Edit Mode do not display a floating mover box above docked chat (restored automatically on undock without overwriting `GlassDB` position).
+- Hid ThreatClassic2's `win.edgeBackdrop` and `win.header.edgeBackdrop` so the thin black border around the `"Threat"` header stays hidden when **Hide Meter Background** is enabled.
+
 ## v2.2.2
 ### Added
 - **Glass Forever Docking Support (`Options -> AddOns -> oPanel -> Chat & Tabs`)**:

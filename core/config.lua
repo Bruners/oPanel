@@ -43,6 +43,12 @@ local DEFAULTS = {
 	resizeViewport = true,
 	hideChatChrome = true,
 	hideChatScrollbars = true,
+	chatButtonsPosition = "hide",
+	chatFontEnabled = false,
+	chatFont = "default",
+	chatFontSize = 12,
+	chatFontOutline = "NONE",
+	chatFontShadow = true,
 	combatLogAnchor = "left",
 	undockCombatLog = false,
 	chatFrame4Anchor = "left",
@@ -54,6 +60,9 @@ local DEFAULTS = {
 	damageMeterCompactCollapsed = false,
 	damageMeterHeaderColor = "ffa335ee",
 	startExpanded = true,
+	showMinimapButton = true,
+	showAddonCompartment = true,
+	showLDBLauncher = true,
 	dockGlass = true,
 	editBoxOnTop = true,
 	hideBlizzardArtBar = true,
@@ -205,6 +214,19 @@ local SOLO_TAB_MODE_OPTIONS = {
 	{ value = "group", label = "SOLO_TAB_GROUP" },
 }
 
+local CHAT_BUTTONS_POS_OPTIONS = {
+	{ value = "hide", label = "CHAT_BUTTONS_HIDE" },
+	{ value = "left", label = "CHAT_BUTTONS_LEFT" },
+	{ value = "right", label = "CHAT_BUTTONS_RIGHT" },
+}
+
+local CHAT_FONT_OUTLINE_OPTIONS = {
+	{ value = "NONE", label = "FONT_OUTLINE_NONE" },
+	{ value = "OUTLINE", label = "FONT_OUTLINE_NORMAL" },
+	{ value = "THICKOUTLINE", label = "FONT_OUTLINE_THICK" },
+	{ value = "MONOCHROME,OUTLINE", label = "FONT_OUTLINE_MONO" },
+}
+
 local TAB_VIS_MODE_OPTIONS = {
 	{ value = "auto", label = "TAB_VIS_AUTO" },
 	{ value = "show", label = "TAB_VIS_SHOW" },
@@ -345,20 +367,6 @@ local OPTION_SCHEMA = {
 		tooltip = "OPT_HIDE_BLIZZARD_ART_BAR_TOOLTIP",
 	},
 
-	{ kind = "header", label = "SEC_CHAT" },
-	{
-		key = "enableFaneTabs",
-		kind = "checkbox",
-		apply = "tab",
-		label = "OPT_FANE_TABS",
-		tooltip = "OPT_FANE_TABS_TOOLTIP",
-	},
-	{
-		key = "dockGlass",
-		kind = "checkbox",
-		label = "OPT_DOCK_GLASS",
-		tooltip = "OPT_DOCK_GLASS_TOOLTIP",
-	},
 	{ kind = "header", label = "SEC_SLOT_WIDTHS" },
 	{
 		key = "chatWidth",
@@ -410,6 +418,39 @@ local OPTION_SCHEMA = {
 		tooltip = "OPT_RIGHT_WIDTH_TOOLTIP",
 		formatter = formatPixels,
 	},
+
+	{ kind = "header", label = "SEC_LAUNCHER" },
+	{
+		key = "showMinimapButton",
+		kind = "checkbox",
+		apply = "launcher",
+		label = "OPT_LAUNCHER_MINIMAP",
+		tooltip = "OPT_LAUNCHER_MINIMAP_TOOLTIP",
+	},
+	{
+		key = "showAddonCompartment",
+		kind = "checkbox",
+		apply = "launcher",
+		label = "OPT_LAUNCHER_COMPARTMENT",
+		tooltip = "OPT_LAUNCHER_COMPARTMENT_TOOLTIP",
+	},
+	{
+		key = "showLDBLauncher",
+		kind = "checkbox",
+		apply = "launcher",
+		label = "OPT_LAUNCHER_LDB",
+		tooltip = "OPT_LAUNCHER_LDB_TOOLTIP",
+	},
+}
+
+local CHAT_SCHEMA = {
+	{ kind = "header", label = "SEC_CHAT_FRAMES" },
+	{
+		key = "dockGlass",
+		kind = "checkbox",
+		label = "OPT_DOCK_GLASS",
+		tooltip = "OPT_DOCK_GLASS_TOOLTIP",
+	},
 	{
 		key = "editBoxOnTop",
 		kind = "checkbox",
@@ -427,6 +468,13 @@ local OPTION_SCHEMA = {
 		kind = "checkbox",
 		label = "OPT_HIDE_CHAT_SCROLLBARS",
 		tooltip = "OPT_HIDE_CHAT_SCROLLBARS_TOOLTIP",
+	},
+	{
+		key = "chatButtonsPosition",
+		kind = "dropdown",
+		options = CHAT_BUTTONS_POS_OPTIONS,
+		label = "OPT_CHAT_BUTTONS_POS",
+		tooltip = "OPT_CHAT_BUTTONS_POS_TOOLTIP",
 	},
 	{
 		key = "undockCombatLog",
@@ -448,154 +496,56 @@ local OPTION_SCHEMA = {
 		label = "OPT_CHATFRAME4_ANCHOR",
 		tooltip = "OPT_CHATFRAME4_ANCHOR_TOOLTIP",
 	},
-}
 
-local STYLING_SCHEMA = {
-	{ kind = "header", label = "SEC_PANEL_STYLE" },
+	{ kind = "header", label = "SEC_CHAT_FONT" },
 	{
-		key = "panelBgColor",
-		kind = "color",
-		apply = "panel",
-		label = "OPT_PANEL_BG_COLOR",
-		tooltip = "OPT_PANEL_BG_COLOR_TOOLTIP",
-	},
-	{
-		key = "panelBgTexture",
-		kind = "media",
-		apply = "panel",
-		builtins = BUILTIN_BACKGROUNDS,
-		lsmTypes = { "background", "statusbar" },
-		label = "OPT_PANEL_BG_TEXTURE",
-		tooltip = "OPT_PANEL_BG_TEXTURE_TOOLTIP",
-	},
-	{
-		key = "panelBgMode",
-		kind = "dropdown",
-		apply = "panel",
-		preview = true,
-		options = PANEL_BG_MODE_OPTIONS,
-		label = "OPT_PANEL_BG_MODE",
-		tooltip = "OPT_PANEL_BG_MODE_TOOLTIP",
-	},
-	{
-		key = "panelBgTileSize",
-		kind = "slider",
-		apply = "panel",
-		min = 0,
-		max = 512,
-		step = 8,
-		label = "OPT_PANEL_BG_TILE_SIZE",
-		tooltip = "OPT_PANEL_BG_TILE_SIZE_TOOLTIP",
-		formatter = formatTileSize,
-	},
-	{
-		key = "panelBgAlpha",
-		kind = "slider",
-		apply = "panel",
-		min = 0,
-		max = 1.0,
-		step = 0.05,
-		label = "OPT_PANEL_BG_ALPHA",
-		tooltip = "OPT_PANEL_BG_ALPHA_TOOLTIP",
-		formatter = formatPercent,
-	},
-	{
-		key = "panelBorderTexture",
-		kind = "media",
-		apply = "panel",
-		builtins = BUILTIN_BORDERS,
-		lsmTypes = { "border" },
-		label = "OPT_PANEL_BORDER_TEXTURE",
-		tooltip = "OPT_PANEL_BORDER_TEXTURE_TOOLTIP",
-	},
-	{
-		key = "panelBorderSize",
-		kind = "slider",
-		apply = "panel",
-		min = 1,
-		max = 32,
-		step = 1,
-		label = "OPT_PANEL_BORDER_SIZE",
-		tooltip = "OPT_PANEL_BORDER_SIZE_TOOLTIP",
-		formatter = formatPixels,
-	},
-	{
-		key = "panelBorderColor",
-		kind = "color",
-		apply = "panel",
-		label = "OPT_PANEL_BORDER_COLOR",
-		tooltip = "OPT_PANEL_BORDER_COLOR_TOOLTIP",
-	},
-	{
-		key = "panelBorderAlpha",
-		kind = "slider",
-		apply = "panel",
-		min = 0,
-		max = 1.0,
-		step = 0.05,
-		label = "OPT_PANEL_BORDER_ALPHA",
-		tooltip = "OPT_PANEL_BORDER_ALPHA_TOOLTIP",
-		formatter = formatPercent,
-	},
-	{
-		key = "panelGradientEnabled",
+		key = "chatFontEnabled",
 		kind = "checkbox",
-		apply = "panel",
-		label = "OPT_PANEL_GRADIENT_ENABLED",
-		tooltip = "OPT_PANEL_GRADIENT_ENABLED_TOOLTIP",
+		apply = "chatfont",
+		label = "OPT_CHAT_FONT_ENABLED",
+		tooltip = "OPT_CHAT_FONT_ENABLED_TOOLTIP",
 	},
 	{
-		key = "panelGradientTexture",
+		key = "chatFont",
 		kind = "media",
-		apply = "panel",
-		builtins = BUILTIN_BACKGROUNDS,
-		lsmTypes = { "background", "statusbar" },
-		label = "OPT_PANEL_GRADIENT_TEXTURE",
-		tooltip = "OPT_PANEL_GRADIENT_TEXTURE_TOOLTIP",
+		apply = "chatfont",
+		builtins = BUILTIN_FONTS,
+		lsmTypes = { "font" },
+		label = "OPT_CHAT_FONT",
+		tooltip = "OPT_CHAT_FONT_TOOLTIP",
 	},
 	{
-		key = "panelGradientTopColor",
-		kind = "color",
-		apply = "panel",
-		label = "OPT_PANEL_GRADIENT_TOP_COLOR",
-		tooltip = "OPT_PANEL_GRADIENT_TOP_COLOR_TOOLTIP",
-	},
-	{
-		key = "panelGradientTopAlpha",
+		key = "chatFontSize",
 		kind = "slider",
-		apply = "panel",
-		min = 0,
-		max = 1.0,
-		step = 0.05,
-		label = "OPT_PANEL_GRADIENT_TOP_ALPHA",
-		tooltip = "OPT_PANEL_GRADIENT_TOP_ALPHA_TOOLTIP",
-		formatter = formatPercent,
+		apply = "chatfont",
+		min = 8,
+		max = 24,
+		step = 1,
+		label = "OPT_CHAT_FONT_SIZE",
+		tooltip = "OPT_CHAT_FONT_SIZE_TOOLTIP",
+		formatter = formatPoints,
 	},
 	{
-		key = "panelGradientBottomColor",
-		kind = "color",
-		apply = "panel",
-		label = "OPT_PANEL_GRADIENT_BOTTOM_COLOR",
-		tooltip = "OPT_PANEL_GRADIENT_BOTTOM_COLOR_TOOLTIP",
+		key = "chatFontOutline",
+		kind = "dropdown",
+		apply = "chatfont",
+		preview = true,
+		options = CHAT_FONT_OUTLINE_OPTIONS,
+		label = "OPT_CHAT_FONT_OUTLINE",
+		tooltip = "OPT_CHAT_FONT_OUTLINE_TOOLTIP",
 	},
 	{
-		key = "panelGradientBottomAlpha",
-		kind = "slider",
-		apply = "panel",
-		min = 0,
-		max = 1.0,
-		step = 0.05,
-		label = "OPT_PANEL_GRADIENT_BOTTOM_ALPHA",
-		tooltip = "OPT_PANEL_GRADIENT_BOTTOM_ALPHA_TOOLTIP",
-		formatter = formatPercent,
+		key = "chatFontShadow",
+		kind = "checkbox",
+		apply = "chatfont",
+		label = "OPT_CHAT_FONT_SHADOW",
+		tooltip = "OPT_CHAT_FONT_SHADOW_TOOLTIP",
 	},
 
 	{ kind = "header", label = "SEC_TAB_STYLE" },
 	{
 		key = "enableFaneTabs",
-		kind = "proxy_checkbox",
-		variable = "OPANEL_enableFaneTabs_style",
-		syncVariable = "OPANEL_enableFaneTabs",
+		kind = "checkbox",
 		apply = "tab",
 		label = "OPT_FANE_TABS",
 		tooltip = "OPT_FANE_TABS_TOOLTIP",
@@ -695,6 +645,8 @@ local STYLING_SCHEMA = {
 		tooltip = "OPT_TAB_BG_ALPHA_TOOLTIP",
 		formatter = formatPercent,
 	},
+
+	{ kind = "header", label = "SEC_TAB_FADING" },
 	{
 		key = "tabFadeEnabled",
 		kind = "checkbox",
@@ -735,6 +687,7 @@ local STYLING_SCHEMA = {
 		tooltip = "OPT_TAB_FADE_DURATION_TOOLTIP",
 		formatter = formatSeconds,
 	},
+
 	{ kind = "header", label = "SEC_TAB_VISIBILITY" },
 	{
 		key = "soloTabMode",
@@ -742,6 +695,151 @@ local STYLING_SCHEMA = {
 		options = SOLO_TAB_MODE_OPTIONS,
 		label = "OPT_SOLO_TAB_MODE",
 		tooltip = "OPT_SOLO_TAB_MODE_TOOLTIP",
+	},
+}
+
+local PANEL_STYLING_SCHEMA = {
+	{ kind = "header", label = "SEC_PANEL_BG" },
+	{
+		key = "panelBgColor",
+		kind = "color",
+		apply = "panel",
+		label = "OPT_PANEL_BG_COLOR",
+		tooltip = "OPT_PANEL_BG_COLOR_TOOLTIP",
+	},
+	{
+		key = "panelBgTexture",
+		kind = "media",
+		apply = "panel",
+		builtins = BUILTIN_BACKGROUNDS,
+		lsmTypes = { "background", "statusbar" },
+		label = "OPT_PANEL_BG_TEXTURE",
+		tooltip = "OPT_PANEL_BG_TEXTURE_TOOLTIP",
+	},
+	{
+		key = "panelBgMode",
+		kind = "dropdown",
+		apply = "panel",
+		preview = true,
+		options = PANEL_BG_MODE_OPTIONS,
+		label = "OPT_PANEL_BG_MODE",
+		tooltip = "OPT_PANEL_BG_MODE_TOOLTIP",
+	},
+	{
+		key = "panelBgTileSize",
+		kind = "slider",
+		apply = "panel",
+		min = 0,
+		max = 512,
+		step = 8,
+		label = "OPT_PANEL_BG_TILE_SIZE",
+		tooltip = "OPT_PANEL_BG_TILE_SIZE_TOOLTIP",
+		formatter = formatTileSize,
+	},
+	{
+		key = "panelBgAlpha",
+		kind = "slider",
+		apply = "panel",
+		min = 0,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_PANEL_BG_ALPHA",
+		tooltip = "OPT_PANEL_BG_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+
+	{ kind = "header", label = "SEC_PANEL_BORDER" },
+	{
+		key = "panelBorderTexture",
+		kind = "media",
+		apply = "panel",
+		builtins = BUILTIN_BORDERS,
+		lsmTypes = { "border" },
+		label = "OPT_PANEL_BORDER_TEXTURE",
+		tooltip = "OPT_PANEL_BORDER_TEXTURE_TOOLTIP",
+	},
+	{
+		key = "panelBorderSize",
+		kind = "slider",
+		apply = "panel",
+		min = 1,
+		max = 32,
+		step = 1,
+		label = "OPT_PANEL_BORDER_SIZE",
+		tooltip = "OPT_PANEL_BORDER_SIZE_TOOLTIP",
+		formatter = formatPixels,
+	},
+	{
+		key = "panelBorderColor",
+		kind = "color",
+		apply = "panel",
+		label = "OPT_PANEL_BORDER_COLOR",
+		tooltip = "OPT_PANEL_BORDER_COLOR_TOOLTIP",
+	},
+	{
+		key = "panelBorderAlpha",
+		kind = "slider",
+		apply = "panel",
+		min = 0,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_PANEL_BORDER_ALPHA",
+		tooltip = "OPT_PANEL_BORDER_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+
+	{ kind = "header", label = "SEC_PANEL_GRADIENT" },
+	{
+		key = "panelGradientEnabled",
+		kind = "checkbox",
+		apply = "panel",
+		label = "OPT_PANEL_GRADIENT_ENABLED",
+		tooltip = "OPT_PANEL_GRADIENT_ENABLED_TOOLTIP",
+	},
+	{
+		key = "panelGradientTexture",
+		kind = "media",
+		apply = "panel",
+		builtins = BUILTIN_BACKGROUNDS,
+		lsmTypes = { "background", "statusbar" },
+		label = "OPT_PANEL_GRADIENT_TEXTURE",
+		tooltip = "OPT_PANEL_GRADIENT_TEXTURE_TOOLTIP",
+	},
+	{
+		key = "panelGradientTopColor",
+		kind = "color",
+		apply = "panel",
+		label = "OPT_PANEL_GRADIENT_TOP_COLOR",
+		tooltip = "OPT_PANEL_GRADIENT_TOP_COLOR_TOOLTIP",
+	},
+	{
+		key = "panelGradientTopAlpha",
+		kind = "slider",
+		apply = "panel",
+		min = 0,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_PANEL_GRADIENT_TOP_ALPHA",
+		tooltip = "OPT_PANEL_GRADIENT_TOP_ALPHA_TOOLTIP",
+		formatter = formatPercent,
+	},
+	{
+		key = "panelGradientBottomColor",
+		kind = "color",
+		apply = "panel",
+		label = "OPT_PANEL_GRADIENT_BOTTOM_COLOR",
+		tooltip = "OPT_PANEL_GRADIENT_BOTTOM_COLOR_TOOLTIP",
+	},
+	{
+		key = "panelGradientBottomAlpha",
+		kind = "slider",
+		apply = "panel",
+		min = 0,
+		max = 1.0,
+		step = 0.05,
+		label = "OPT_PANEL_GRADIENT_BOTTOM_ALPHA",
+		tooltip = "OPT_PANEL_GRADIENT_BOTTOM_ALPHA_TOOLTIP",
+		formatter = formatPercent,
 	},
 }
 
@@ -1110,6 +1208,7 @@ local DAMAGE_METER_SCHEMA = {
 		label = "OPT_SECONDARY_METER_ANCHOR",
 		tooltip = "OPT_SECONDARY_METER_ANCHOR_TOOLTIP",
 	},
+	{ kind = "header", label = "SEC_METER_APPEARANCE" },
 	{
 		key = "hideDamageMeterBackground",
 		kind = "checkbox",
@@ -1130,7 +1229,8 @@ local DAMAGE_METER_SCHEMA = {
 	},
 }
 
-local LDB_SCHEMA = {
+local LDB_LAYOUT_SLOTS_SCHEMA = {
+	{ kind = "header", label = "SEC_LDB_LAYOUT" },
 	{
 		key = "ldbEnabled",
 		kind = "checkbox",
@@ -1167,6 +1267,9 @@ local LDB_SCHEMA = {
 	{ key = "ldbSlot4", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_4", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
 	{ key = "ldbSlot5", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_5", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
 	{ key = "ldbSlot6", kind = "ldb", apply = "ldb", label = "OPT_LDB_SLOT_6", tooltip = "OPT_LDB_SLOT_TOOLTIP" },
+}
+
+local LDB_STYLE_SCHEMA = {
 	{ kind = "header", label = "SEC_LDB_STYLE" },
 	{
 		key = "ldbFont",
@@ -1245,7 +1348,15 @@ local LDB_SCHEMA = {
 	},
 }
 
-local ALL_SCHEMAS = { OPTION_SCHEMA, STYLING_SCHEMA, XP_BAR_SCHEMA, DAMAGE_METER_SCHEMA, LDB_SCHEMA }
+local ALL_SCHEMAS = {
+	OPTION_SCHEMA,
+	CHAT_SCHEMA,
+	PANEL_STYLING_SCHEMA,
+	XP_BAR_SCHEMA,
+	DAMAGE_METER_SCHEMA,
+	LDB_LAYOUT_SLOTS_SCHEMA,
+	LDB_STYLE_SCHEMA,
+}
 
 local KEY_APPLY_TARGET = {}
 for _, schema in ipairs(ALL_SCHEMAS) do
@@ -1315,6 +1426,10 @@ local function applyTarget(target)
 		ns.XPBar.Apply()
 	elseif target == "ldb" and ns.LDB and ns.LDB.Apply then
 		ns.LDB.Apply()
+	elseif target == "launcher" and ns.Launcher and ns.Launcher.Apply then
+		ns.Launcher.Apply()
+	elseif target == "chatfont" and ns.ApplyChatFont then
+		ns.ApplyChatFont()
 	elseif target == "tab" and ns.ApplyTabStyle then
 		ns.ApplyTabStyle()
 	elseif ns.ApplySettings then
@@ -1364,6 +1479,9 @@ function ns.ClearAllStylePreviews(silent)
 		end
 		if ns.LDB and ns.LDB.Apply then
 			ns.LDB.Apply()
+		end
+		if ns.ApplyChatFont then
+			ns.ApplyChatFont()
 		end
 		if ns.ApplyTabStyle then
 			ns.ApplyTabStyle()
@@ -1609,6 +1727,14 @@ function ns.InitDB()
 		end
 	end
 
+	if type(oPanelDB.minimap) ~= "table" then
+		oPanelDB.minimap = {}
+	end
+	if not isFiniteNumber(oPanelDB.minimap.minimapPos) then
+		oPanelDB.minimap.minimapPos = 220
+	end
+	oPanelDB.minimap.hide = not (oPanelDB.showMinimapButton ~= false)
+
 	ns.db = oPanelDB
 end
 
@@ -1626,8 +1752,11 @@ function ns.ResetDB()
 			Settings.NotifyUpdate("OPANEL_" .. key)
 		end
 	end
+	oPanelDB.minimap = {
+		hide = not DEFAULTS.showMinimapButton,
+		minimapPos = 220,
+	}
 	if Settings and Settings.NotifyUpdate then
-		Settings.NotifyUpdate("OPANEL_enableFaneTabs_style")
 		Settings.NotifyUpdate("OPANEL_TAB_VIS_TARGET")
 		Settings.NotifyUpdate("OPANEL_TAB_VIS_MODE")
 		Settings.NotifyUpdate("OPANEL_LDB_EDIT_SLOT")
@@ -1665,9 +1794,6 @@ function ns.RegisterSettings()
 		return function()
 			previewOverrides[settingKey] = nil
 			applyTarget(target)
-			if settingKey == "enableFaneTabs" and Settings and Settings.NotifyUpdate then
-				Settings.NotifyUpdate("OPANEL_enableFaneTabs_style")
-			end
 		end
 	end
 
@@ -1800,34 +1926,6 @@ function ns.RegisterSettings()
 							setting:SetValueChangedCallback(onSettingChanged)
 						end
 					end
-				elseif entry.kind == "proxy_checkbox" and Settings.RegisterProxySetting and Settings.CreateCheckbox then
-					local function getVal()
-						return oPanelDB[key] == true
-					end
-					local function setVal(value)
-						local b = value and true or false
-						if oPanelDB[key] == b then
-							return
-						end
-						oPanelDB[key] = b
-						previewOverrides[key] = nil
-						if entry.syncVariable and Settings.NotifyUpdate then
-							Settings.NotifyUpdate(entry.syncVariable)
-						end
-						applyTarget(entry.apply)
-					end
-					local setting = Settings.RegisterProxySetting(
-						targetCategory,
-						entry.variable or (variable .. "_proxy"),
-						Settings.VarType.Boolean,
-						label,
-						defaultVal,
-						getVal,
-						setVal
-					)
-					if setting then
-						Settings.CreateCheckbox(targetCategory, setting, tooltip)
-					end
 				end
 			end
 		end
@@ -1835,16 +1933,16 @@ function ns.RegisterSettings()
 
 	registerSchemaEntries(category, layout, OPTION_SCHEMA)
 
-	local styleCategory, styleLayout = category, layout
+	local chatCategory, chatLayout = category, layout
 	if Settings.RegisterVerticalLayoutSubcategory then
-		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_STYLING)
+		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_CHAT)
 		if subCat then
-			styleCategory = subCat
-			styleLayout = subLayout
-			ns.stylingCategory = subCat
+			chatCategory = subCat
+			chatLayout = subLayout
+			ns.chatCategory = subCat
 		end
 	end
-	registerSchemaEntries(styleCategory, styleLayout, STYLING_SCHEMA)
+	registerSchemaEntries(chatCategory, chatLayout, CHAT_SCHEMA)
 
 	if Settings.RegisterProxySetting and Settings.CreateDropdown and Settings.CreateControlTextContainer then
 		local TAB_VIS_TARGETS = {
@@ -1891,7 +1989,7 @@ function ns.RegisterSettings()
 		end
 
 		local tabVisTargetSetting = Settings.RegisterProxySetting(
-			styleCategory,
+			chatCategory,
 			"OPANEL_TAB_VIS_TARGET",
 			Settings.VarType.Number,
 			L.OPT_TAB_VIS_TARGET,
@@ -1900,7 +1998,7 @@ function ns.RegisterSettings()
 			setTabVisTarget
 		)
 		if tabVisTargetSetting then
-			Settings.CreateDropdown(styleCategory, tabVisTargetSetting, getTabVisTargetOptions, L.OPT_TAB_VIS_TARGET_TOOLTIP)
+			Settings.CreateDropdown(chatCategory, tabVisTargetSetting, getTabVisTargetOptions, L.OPT_TAB_VIS_TARGET_TOOLTIP)
 		end
 
 		local function getTabVisMode()
@@ -1933,7 +2031,7 @@ function ns.RegisterSettings()
 		end
 
 		local tabVisModeSetting = Settings.RegisterProxySetting(
-			styleCategory,
+			chatCategory,
 			"OPANEL_TAB_VIS_MODE",
 			Settings.VarType.String,
 			L.OPT_TAB_VIS_MODE,
@@ -1942,13 +2040,24 @@ function ns.RegisterSettings()
 			setTabVisMode
 		)
 		if tabVisModeSetting then
-			Settings.CreateDropdown(styleCategory, tabVisModeSetting, getTabVisModeOptions, L.OPT_TAB_VIS_MODE_TOOLTIP)
+			Settings.CreateDropdown(chatCategory, tabVisModeSetting, getTabVisModeOptions, L.OPT_TAB_VIS_MODE_TOOLTIP)
 		end
 	end
 
+	local styleCategory, styleLayout = category, layout
+	if Settings.RegisterVerticalLayoutSubcategory then
+		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_STYLING)
+		if subCat then
+			styleCategory = subCat
+			styleLayout = subLayout
+			ns.stylingCategory = subCat
+		end
+	end
+	registerSchemaEntries(styleCategory, styleLayout, PANEL_STYLING_SCHEMA)
+
 	local dmCategory, dmLayout = category, layout
 	if Settings.RegisterVerticalLayoutSubcategory then
-		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_DAMAGE_METER)
+		local subCat, subLayout = Settings.RegisterVerticalLayoutSubcategory(category, L.SEC_METERS)
 		if subCat then
 			dmCategory = subCat
 			dmLayout = subLayout
@@ -1957,7 +2066,7 @@ function ns.RegisterSettings()
 	end
 
 	if dmLayout and dmLayout.AddInitializer and CreateSettingsListSectionHeaderInitializer then
-		dmLayout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L.SEC_DAMAGE_METER))
+		dmLayout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L.SEC_PRIMARY_METER))
 	end
 
 	if Settings.RegisterProxySetting and Settings.CreateCheckbox then
@@ -2023,7 +2132,7 @@ function ns.RegisterSettings()
 			ns.ldbCategory = subCat
 		end
 	end
-	registerSchemaEntries(ldbCategory, ldbLayout, LDB_SCHEMA)
+	registerSchemaEntries(ldbCategory, ldbLayout, LDB_LAYOUT_SLOTS_SCHEMA)
 
 	if ldbLayout and ldbLayout.AddInitializer and CreateSettingsListSectionHeaderInitializer then
 		ldbLayout:AddInitializer(CreateSettingsListSectionHeaderInitializer(L.SEC_LDB_SLOT_DISPLAY))
@@ -2131,6 +2240,8 @@ function ns.RegisterSettings()
 		end
 	end
 
+	registerSchemaEntries(ldbCategory, ldbLayout, LDB_STYLE_SCHEMA)
+
 	if category.SetExpanded then
 		category:SetExpanded(true)
 	end
@@ -2144,20 +2255,25 @@ function ns.RegisterSettings()
 	end
 end
 
+--- Open oPanel's root Settings category (guarded against combat lockdown).
+function ns.OpenSettings()
+	if InCombatLockdown() then
+		print(L.CANNOT_OPEN_IN_COMBAT)
+		return
+	end
+	if ns.settingsCategory and Settings and Settings.OpenToCategory then
+		Settings.OpenToCategory(ns.settingsCategory:GetID())
+	else
+		print(L.OPTIONS_UNAVAILABLE)
+	end
+end
+
 SLASH_OPANEL1 = "/opanel"
 SlashCmdList.OPANEL = function(msg)
 	local command = strtrim(string.lower(msg or ""))
 
 	if command == "" or command == "options" or command == "config" then
-		if InCombatLockdown() then
-			print(L.CANNOT_OPEN_IN_COMBAT)
-			return
-		end
-		if ns.settingsCategory and Settings and Settings.OpenToCategory then
-			Settings.OpenToCategory(ns.settingsCategory:GetID())
-		else
-			print(L.OPTIONS_UNAVAILABLE)
-		end
+		ns.OpenSettings()
 	elseif command == "toggle" then
 		if oPanel and oPanel.Toggle then
 			oPanel:Toggle()

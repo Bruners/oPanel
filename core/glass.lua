@@ -34,6 +34,7 @@ local abs = math.abs
 local ceil = math.ceil
 local floor = math.floor
 local max = math.max
+local min = math.min
 
 local LEFT_OFFSET_X = 28
 
@@ -136,6 +137,8 @@ local lastExpanded = false
 local lastAppliedW = nil
 local lastAppliedH = nil
 local hookedContainer = nil
+local hookedMoverFrame = nil
+local hookedMoverDialog = nil
 local subscribedGlass = nil
 local logoutFrame = nil
 local separateWindowsPending = false
@@ -175,6 +178,15 @@ local function getGlassMover()
 	return (ui and ui.moverFrame) or nil
 end
 
+local function getGlassMoverDialog()
+	local dialog = _G.GlassMoverDialog
+	if dialog then
+		return dialog
+	end
+	local ui = getGlassUI()
+	return (ui and ui.moverDialog) or nil
+end
+
 local function isEditModeActive()
 	return EditModeManagerFrame ~= nil
 		and EditModeManagerFrame.IsEditModeActive ~= nil
@@ -189,6 +201,45 @@ local function canModifyFrame(frame)
 		return false
 	end
 	return true
+end
+
+local function shouldSuppressGlassMover()
+	return isCurrentlyDocked and Glass.IsDocked()
+end
+
+local function suppressGlassMoverFrame(frame)
+	if not frame or not canModifyFrame(frame) then
+		return
+	end
+	frame:Hide()
+	if frame == getGlassMover() then
+		if frame.EnableMouse then
+			frame:EnableMouse(false)
+		end
+		if frame.SetMovable then
+			frame:SetMovable(false)
+		end
+	end
+end
+
+local function onGlassMoverShow(self)
+	if shouldSuppressGlassMover() then
+		suppressGlassMoverFrame(self)
+	end
+end
+
+local function onGlassMoverSetShown(self, shown)
+	if shown and shouldSuppressGlassMover() then
+		suppressGlassMoverFrame(self)
+	end
+end
+
+local function onGlassUnlockMover()
+	if not shouldSuppressGlassMover() then
+		return
+	end
+	suppressGlassMoverFrame(getGlassMover())
+	suppressGlassMoverFrame(getGlassMoverDialog())
 end
 
 local function pointsMatch1(frame, expPoint, expRelTo, expRelPoint, expX, expY)
@@ -221,17 +272,34 @@ local function computeGlassHeight(panelHeight, bottomOffset, expanded)
 	return availH + tabBarH + 5
 end
 
+local function computeGlassButtonInsets()
+	local profile = getGlassProfile()
+	if not (profile and profile.chatButtons) then
+		return 0, 0
+	end
+	local side = profile.chatButtonsSide or "left"
+	local offX = tonumber(profile.chatButtonsOffsetX) or 0
+	if side == "left" then
+		return min(64, max(0, ceil(18 - offX))), 0
+	elseif side == "right" then
+		return 0, min(64, max(0, ceil(18 + offX)))
+	end
+	return 0, 0
+end
+
 local function anchorContainer(container)
 	if not container or not panelRef or not canModifyFrame(container) then
 		return
 	end
+	local leftInset = computeGlassButtonInsets()
+	local offsetX = LEFT_OFFSET_X + leftInset
 	local bOffset = lastBottomOffset or 8
-	if pointsMatch1(container, "BOTTOMLEFT", panelRef, "BOTTOMLEFT", LEFT_OFFSET_X, bOffset) then
+	if pointsMatch1(container, "BOTTOMLEFT", panelRef, "BOTTOMLEFT", offsetX, bOffset) then
 		return
 	end
 	isSyncing = true
 	container:ClearAllPoints()
-	container:SetPoint("BOTTOMLEFT", panelRef, "BOTTOMLEFT", LEFT_OFFSET_X, bOffset)
+	container:SetPoint("BOTTOMLEFT", panelRef, "BOTTOMLEFT", offsetX, bOffset)
 	isSyncing = false
 end
 
@@ -355,8 +423,22 @@ local function onGlassConfigUpdate(key)
 		if pH and not (issecretvalue and issecretvalue(pH)) then
 			syncGlassHeight(computeGlassHeight(pH, lastBottomOffset, lastExpanded))
 		end
+	elseif key == "chatButtons" or key == "chatButtonsSide" or key == "chatButtonsOffsetX" then
+		local leftInset, rightInset = computeGlassButtonInsets()
+		anchorContainer(container)
+		local targetW = max(140, floor((lastWidth or 460) - leftInset - rightInset + 0.5))
+		syncGlassWidth(targetW)
+		if getDB().editBoxOnTop then
+			Glass.ApplyEditBoxPosition(true)
+		end
 	elseif key == "frameWidth" then
-		local targetW = lastAppliedW or lastWidth
+		local targetW
+		if lastWidth then
+			local leftInset, rightInset = computeGlassButtonInsets()
+			targetW = max(140, floor(lastWidth - leftInset - rightInset + 0.5))
+		else
+			targetW = lastAppliedW
+		end
 		if targetW then
 			syncGlassWidth(targetW)
 		end
@@ -386,11 +468,32 @@ local function ensureHooks(container)
 		hookedContainer = container
 		hooksecurefunc(container, "SetPoint", onContainerSetPoint)
 	end
+	local mover = getGlassMover()
+	if mover and hookedMoverFrame ~= mover then
+		hookedMoverFrame = mover
+		if mover.Show then
+			hooksecurefunc(mover, "Show", onGlassMoverShow)
+		end
+		if mover.SetShown then
+			hooksecurefunc(mover, "SetShown", onGlassMoverSetShown)
+		end
+	end
+	local dialog = getGlassMoverDialog()
+	if dialog and hookedMoverDialog ~= dialog then
+		hookedMoverDialog = dialog
+		if dialog.Show then
+			hooksecurefunc(dialog, "Show", onGlassMoverShow)
+		end
+		if dialog.SetShown then
+			hooksecurefunc(dialog, "SetShown", onGlassMoverSetShown)
+		end
+	end
 	local glass = getGlassAddon()
 	if glass and subscribedGlass ~= glass and glass.Subscribe then
 		subscribedGlass = glass
 		glass:Subscribe("Glass/UPDATE_CONFIG", onGlassConfigUpdate)
 		glass:Subscribe("Glass/SEPARATE_WINDOWS", onGlassSeparateWindows)
+		glass:Subscribe("Glass/UNLOCK_MOVER", onGlassUnlockMover)
 	end
 	if not logoutFrame then
 		logoutFrame = CreateFrame("Frame")
@@ -1029,7 +1132,8 @@ function Glass.Apply(panelFrame, width, panelHeight, bottomOffset, expanded)
 
 	anchorContainer(container)
 
-	local targetW = max(140, floor(lastWidth + 0.5))
+	local leftInset, rightInset = computeGlassButtonInsets()
+	local targetW = max(140, floor(lastWidth - leftInset - rightInset + 0.5))
 	local safePanelH = panelHeight
 	if not safePanelH or (issecretvalue and issecretvalue(safePanelH)) then
 		safePanelH = (panelFrame.GetHeight and panelFrame:GetHeight()) or 180
@@ -1041,6 +1145,8 @@ function Glass.Apply(panelFrame, width, panelHeight, bottomOffset, expanded)
 	Glass.ApplyEditBoxPosition(getDB().editBoxOnTop == true)
 
 	isCurrentlyDocked = true
+	suppressGlassMoverFrame(getGlassMover())
+	suppressGlassMoverFrame(getGlassMoverDialog())
 end
 
 --- Fast-path height update called during oPanel expand/collapse slide animations and toggles.

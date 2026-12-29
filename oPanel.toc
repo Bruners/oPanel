@@ -16,4 +16,5 @@ core\tabs.lua
 core\xpbar.lua
 core\ldb.lua
 core\glass.lua
+core\launcher.lua
 core\panel.lua

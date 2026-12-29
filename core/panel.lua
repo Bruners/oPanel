@@ -129,6 +129,7 @@ local hookedLockedChatFrames = newWeakKeyTable()
 local applyViewport
 local applyEditBoxPosition
 local applyChatPositions
+local applyChatButtons
 local applyCombatLogQuickButtons
 local applyBlizzardArtBar
 local syncSecureAttributes
@@ -242,6 +243,10 @@ function addon:SyncAfterSecureToggle(expanded)
 	if ns.Glass and ns.Glass.OnPanelHeightChanged then
 		ns.Glass.OnPanelHeightChanged(targetHeightForState(isExpanded), true)
 	end
+end
+
+function addon:IsExpanded()
+	return isExpanded
 end
 
 function addon:OnCombatToggleBlocked()
@@ -1673,7 +1678,23 @@ local function applyChatPositionsBody(db)
 		end
 	elseif ChatFrame1 then
 		local leftLdbInset = getLDBBottomInset("left")
-		anchorChatFrame(ChatFrame1, "LEFT", 28, getSlotWidth("left"), nil, (leftLdbInset > 0) and (6 + leftLdbInset) or 8)
+		local btnPos = db.chatButtonsPosition or "hide"
+		local leftOffset = 28
+		local chatW = getSlotWidth("left")
+		if btnPos == "left" then
+			leftOffset = 28 + 36
+			chatW = max(120, chatW - 36)
+		elseif btnPos == "right" then
+			local rightInset = db.hideChatScrollbars and 40 or 52
+			chatW = max(120, chatW - rightInset)
+		end
+		anchorChatFrame(ChatFrame1, "LEFT", leftOffset, chatW, nil, (leftLdbInset > 0) and (6 + leftLdbInset) or 8)
+		if FloatingChatFrame_UpdateBackgroundAnchors then
+			FloatingChatFrame_UpdateBackgroundAnchors(ChatFrame1)
+		end
+		if applyChatButtons then
+			applyChatButtons()
+		end
 	end
 	if isCombatLogManagedByPanel() then
 		ensureCombatLogQuickButtonsHook()
@@ -2473,6 +2494,127 @@ else
 	addon:SetScript("OnSizeChanged", onPanelSizeChanged)
 end
 
+do
+local hookedChatButtons = newWeakKeyTable()
+local hiddenByChatButtons = newWeakKeyTable()
+local chatSideButtonsScratch = {}
+local hookedButtonSide = false
+local enforcingButtonSide = false
+
+local function isGlassActiveForButtons()
+	return ns.Glass ~= nil and ns.Glass.IsAddonPresent ~= nil and ns.Glass.IsAddonPresent() == true
+end
+
+local function shouldHideChatButtons()
+	return (not isGlassActiveForButtons()) and ((getDB().chatButtonsPosition or "hide") == "hide")
+end
+
+local CHAT_SIDE_BUTTON_NAMES = {
+	"ChatFrame1ButtonFrame",
+	"QuickJoinToastButton",
+	"FriendsMicroButton",
+	"ChatFrameToggleVoiceDeafenButton",
+	"ChatFrameToggleVoiceMuteButton",
+	"TextToSpeechButtonFrame",
+}
+
+local function collectChatSideButtons()
+	wipeTable(chatSideButtonsScratch)
+	local n = 0
+	for i = 1, #CHAT_SIDE_BUTTON_NAMES do
+		local btn = _G[CHAT_SIDE_BUTTON_NAMES[i]]
+		if btn then
+			n = n + 1
+			chatSideButtonsScratch[n] = btn
+		end
+	end
+	return chatSideButtonsScratch, n
+end
+
+local function onChatButtonShow(self)
+	if shouldHideChatButtons() then
+		hiddenByChatButtons[self] = true
+		self:Hide()
+	end
+end
+
+local function onChatButtonSetShown(self, shown)
+	if shown and shouldHideChatButtons() then
+		hiddenByChatButtons[self] = true
+		self:Hide()
+	end
+end
+
+local function ensureChatButtonHooks(btn)
+	if not btn or hookedChatButtons[btn] then
+		return
+	end
+	hookedChatButtons[btn] = true
+	if btn.Show then
+		hooksecurefunc(btn, "Show", onChatButtonShow)
+	end
+	if btn.SetShown then
+		hooksecurefunc(btn, "SetShown", onChatButtonSetShown)
+	end
+end
+
+local function onUpdateButtonSide(chatFrame)
+	if enforcingButtonSide or chatFrame ~= ChatFrame1 or isGlassActiveForButtons() then
+		return
+	end
+	local pos = getDB().chatButtonsPosition or "hide"
+	if (pos == "left" or pos == "right") and chatFrame.buttonSide ~= pos and FCF_SetButtonSide then
+		enforcingButtonSide = true
+		FCF_SetButtonSide(chatFrame, pos, true)
+		enforcingButtonSide = false
+	end
+end
+
+applyChatButtons = function()
+	if isGlassActiveForButtons() then
+		return
+	end
+	if not hookedButtonSide and type(FCF_UpdateButtonSide) == "function" then
+		hookedButtonSide = true
+		hooksecurefunc("FCF_UpdateButtonSide", onUpdateButtonSide)
+	end
+	local pos = getDB().chatButtonsPosition or "hide"
+	local buttons, count = collectChatSideButtons()
+	if pos == "hide" then
+		for i = 1, count do
+			local btn = buttons[i]
+			ensureChatButtonHooks(btn)
+			if btn.IsShown and btn:IsShown() then
+				hiddenByChatButtons[btn] = true
+				btn:Hide()
+			end
+		end
+		return
+	end
+
+	for i = 1, count do
+		local btn = buttons[i]
+		if hiddenByChatButtons[btn] then
+			hiddenByChatButtons[btn] = nil
+			if btn.Show then
+				btn:Show()
+			end
+		end
+	end
+	if _G.ChatFrame1ButtonFrame and ChatFrame1 and ChatFrame1:IsShown() and _G.ChatFrame1ButtonFrame.Show then
+		_G.ChatFrame1ButtonFrame:Show()
+	end
+	if ChatFrame1 and FCF_SetButtonSide then
+		enforcingButtonSide = true
+		FCF_SetButtonSide(ChatFrame1, pos, true)
+		enforcingButtonSide = false
+	end
+	if ChatFrame1 and FloatingChatFrame_UpdateBackgroundAnchors then
+		FloatingChatFrame_UpdateBackgroundAnchors(ChatFrame1)
+	end
+end
+end
+
 function ns.ApplySettings()
 	if not InCombatLockdown() and not addon:GetScript("OnUpdate") then
 		addon:SetHeight(targetHeightForState(isExpanded))
@@ -2484,10 +2626,16 @@ function ns.ApplySettings()
 	if ns.LDB and ns.LDB.Apply then
 		ns.LDB.Apply()
 	end
+	if ns.Launcher and ns.Launcher.Apply then
+		ns.Launcher.Apply()
+	end
 	applyChatChrome()
 	applyChatScrollbars()
 	applyChatPositions()
 	applyEditBoxPosition()
+	if ns.ApplyChatFont then
+		ns.ApplyChatFont()
+	end
 	ensureCombatLogEditBoxGuard()
 	applyViewport()
 	applyBlizzardArtBar()
@@ -2547,6 +2695,9 @@ local function installHooks()
 			if getDB().editBoxOnTop then
 				applyEditBoxPosition()
 			end
+			if ns.ApplyChatFont then
+				ns.ApplyChatFont()
+			end
 		end)
 	end
 
@@ -2556,8 +2707,19 @@ local function installHooks()
 			applyChatScrollbars()
 			applyChatPositions()
 			applyEditBoxPosition()
+			if ns.ApplyChatFont then
+				ns.ApplyChatFont()
+			end
 			if ns.ApplyTabStyle then
 				ns.ApplyTabStyle()
+			end
+		end)
+	end
+
+	if type(FCF_SetChatWindowFontSize) == "function" then
+		hooksecurefunc("FCF_SetChatWindowFontSize", function()
+			if ns.ApplyChatFont then
+				ns.ApplyChatFont(true)
 			end
 		end)
 	end
@@ -2673,6 +2835,199 @@ local function installHooks()
 	end
 end
 
+do
+local EXTERNAL_CHAT_FONT_ADDONS = {
+	"Chatter",
+	"BasicChatMods",
+	"ls_Glass",
+	"PhanxChat",
+	"Chattynator",
+}
+local origFontState = newWeakKeyTable()
+local appliedFontFrames = newWeakKeyTable()
+local applyingChatFont = false
+
+local function isAddonLoadedCompat(name)
+	if C_AddOns and C_AddOns.IsAddOnLoaded then
+		return C_AddOns.IsAddOnLoaded(name) == true
+	end
+	if IsAddOnLoaded then
+		return IsAddOnLoaded(name) == true
+	end
+	return false
+end
+
+--- Detect whether another loaded addon currently owns chat frame font styling.
+--- @return boolean hasExternal
+--- @return string|nil addonName
+function ns.HasExternalChatFontAddon()
+	if ns.Glass and ns.Glass.IsAddonPresent and ns.Glass.IsAddonPresent() then
+		return true, "Glass"
+	end
+	local prat = _G.Prat
+	if type(prat) == "table" and prat.GetModule then
+		local ok, mod = pcall(prat.GetModule, prat, "Font", true)
+		if ok and mod and mod.IsEnabled and mod:IsEnabled() then
+			return true, "Prat-3.0"
+		end
+	end
+	for i = 1, #EXTERNAL_CHAT_FONT_ADDONS do
+		local name = EXTERNAL_CHAT_FONT_ADDONS[i]
+		if isAddonLoadedCompat(name) then
+			return true, name
+		end
+	end
+	local elv = _G.ElvUI
+	if type(elv) == "table" and type(elv[1]) == "table" then
+		local E = elv[1]
+		if E.private and E.private.chat and E.private.chat.enable ~= false then
+			return true, "ElvUI"
+		end
+	end
+	return false, nil
+end
+
+local function snapshotFontObject(obj)
+	local orig = origFontState[obj]
+	if orig then
+		return orig
+	end
+	local font, size, flags
+	if obj.GetFont then
+		font, size, flags = obj:GetFont()
+	end
+	local sx, sy, sr, sg, sb, sa
+	if obj.GetShadowOffset then
+		sx, sy = obj:GetShadowOffset()
+	end
+	if obj.GetShadowColor then
+		sr, sg, sb, sa = obj:GetShadowColor()
+	end
+	orig = {
+		font = font,
+		size = size,
+		flags = flags or "",
+		sx = sx or 0,
+		sy = sy or 0,
+		sr = sr or 0,
+		sg = sg or 0,
+		sb = sb or 0,
+		sa = sa or 1,
+	}
+	origFontState[obj] = orig
+	return orig
+end
+
+local function applyFontToObject(obj, customFont, size, flags, shadow, fallbackFont, force)
+	if not obj or not obj.SetFont then
+		return
+	end
+	local orig = snapshotFontObject(obj)
+	local targetFont = (type(customFont) == "string" and customFont ~= "" and customFont ~= "default")
+		and customFont
+		or orig.font
+		or fallbackFont
+	if targetFont then
+		if force or obj._opanelChatFont ~= targetFont or obj._opanelChatSize ~= size or obj._opanelChatFlags ~= flags then
+			local applied = obj:SetFont(targetFont, size, flags)
+			local appliedFont = targetFont
+			if applied == false and fallbackFont and targetFont ~= fallbackFont then
+				obj:SetFont(fallbackFont, size, flags)
+				appliedFont = fallbackFont
+			end
+			obj._opanelChatFont = appliedFont
+			obj._opanelChatSize = size
+			obj._opanelChatFlags = flags
+		end
+	end
+	if force or obj._opanelChatShadow ~= shadow then
+		if shadow then
+			if obj.SetShadowOffset then
+				obj:SetShadowOffset(1, -1)
+			end
+			if obj.SetShadowColor then
+				obj:SetShadowColor(0, 0, 0, 1)
+			end
+		else
+			if obj.SetShadowOffset then
+				obj:SetShadowOffset(0, 0)
+			end
+		end
+		obj._opanelChatShadow = shadow
+	end
+	appliedFontFrames[obj] = true
+end
+
+local function restoreFontObject(obj)
+	local orig = origFontState[obj]
+	if orig then
+		if orig.font and orig.size and obj.SetFont then
+			obj:SetFont(orig.font, orig.size, orig.flags or "")
+		end
+		if obj.SetShadowOffset then
+			obj:SetShadowOffset(orig.sx or 0, orig.sy or 0)
+		end
+		if obj.SetShadowColor then
+			obj:SetShadowColor(orig.sr or 0, orig.sg or 0, orig.sb or 0, orig.sa or 1)
+		end
+	end
+	obj._opanelChatFont = nil
+	obj._opanelChatSize = nil
+	obj._opanelChatFlags = nil
+	obj._opanelChatShadow = nil
+	appliedFontFrames[obj] = nil
+end
+
+--- Apply oPanel's basic chat font settings when enabled and no external chat font addon is active.
+--- @param fromBlizzHook boolean|nil True when triggered by FCF_SetChatWindowFontSize hook
+function ns.ApplyChatFont(fromBlizzHook)
+	if applyingChatFont then
+		return
+	end
+	local enabled = getStyleVal("chatFontEnabled") == true
+	local external = ns.HasExternalChatFontAddon()
+	if not enabled or external then
+		if fromBlizzHook then
+			return
+		end
+		if next(appliedFontFrames) == nil then
+			return
+		end
+		applyingChatFont = true
+		for obj in pairs(appliedFontFrames) do
+			restoreFontObject(obj)
+		end
+		applyingChatFont = false
+		return
+	end
+
+	local customFont = getStyleVal("chatFont")
+	local size = max(8, min(24, floor((getStyleVal("chatFontSize") or 12) + 0.5)))
+	local outline = getStyleVal("chatFontOutline")
+	local flags = (type(outline) == "string" and outline ~= "NONE") and outline or ""
+	local shadow = getStyleVal("chatFontShadow") ~= false
+	local fallbackFont = (GameFontNormal and GameFontNormal.GetFont and select(1, GameFontNormal:GetFont()))
+		or STANDARD_TEXT_FONT
+		or "Fonts\\FRIZQT__.TTF"
+
+	local force = (fromBlizzHook == true)
+	applyingChatFont = true
+	for _, cf in ipairs(getChatFrames()) do
+		applyFontToObject(cf, customFont, size, flags, shadow, fallbackFont, force)
+		local name = cf.GetName and cf:GetName()
+		local editBox = cf.editBox or (name and _G[name .. "EditBox"])
+		if editBox then
+			applyFontToObject(editBox, customFont, size, flags, shadow, fallbackFont, force)
+			local header = editBox.header or (name and _G[name .. "EditBoxHeader"])
+			if header then
+				applyFontToObject(header, customFont, size, flags, shadow, fallbackFont, force)
+			end
+		end
+	end
+	applyingChatFont = false
+end
+end
+
 addon:RegisterEvent("ADDON_LOADED")
 addon:RegisterEvent("PLAYER_LOGIN")
 addon:RegisterEvent("CVAR_UPDATE")
@@ -2690,6 +3045,9 @@ local function flushChatWindowEvents()
 	applyChatScrollbars()
 	applyChatPositions()
 	applyEditBoxPosition()
+	if ns.ApplyChatFont then
+		ns.ApplyChatFont()
+	end
 	if ns.ApplyTabStyle then
 		ns.ApplyTabStyle()
 	end

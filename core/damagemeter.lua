@@ -2401,6 +2401,7 @@ do
 			applyThreatChildBg(win.bg, hide, toggleBgRegionFn, toggleBgRegionListFn)
 			applyThreatChildBg(win.background, hide, toggleBgRegionFn, toggleBgRegionListFn)
 			applyThreatChildBg(win.backdrop, hide, toggleBgRegionFn, toggleBgRegionListFn)
+			applyThreatChildBg(win.edgeBackdrop, hide, toggleBgRegionFn, toggleBgRegionListFn)
 			applyThreatChildBg(win.bgFrame, hide, toggleBgRegionFn, toggleBgRegionListFn)
 			applyThreatChildBg(win.frame, hide, toggleBgRegionFn, toggleBgRegionListFn)
 			if win.GetChildren then
@@ -2410,6 +2411,7 @@ do
 				toggleBgRegionFn(win.header.bg, hide)
 				toggleBgRegionFn(win.header.background, hide)
 				toggleBgRegionFn(win.header.backdrop, hide)
+				applyThreatChildBg(win.header.edgeBackdrop, hide, toggleBgRegionFn, toggleBgRegionListFn)
 				toggleBackdrop(win.header, hide)
 				if win.header.GetStatusBarTexture then
 					toggleBgRegionFn(win.header:GetStatusBarTexture(), hide)
